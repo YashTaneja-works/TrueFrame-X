@@ -1,0 +1,252 @@
+A.2 Topic approval form
+ 
+ 
+Mukesh Patel School of Technology Management & Engineering
+ 
+Topic approval form
+ 
+Department: 
+Computer Engineering
+ 
+Program: 
+B.Tech in Computer Engineering
+ 
+Semester: 
+7
+th
+ 
+ 
+Project Team details
+ 
+S No
+ 
+SAP ID
+ 
+Roll No
+ 
+Name
+ 
+Signature
+ 
+1
+ 
+70022300516
+ 
+B328
+ 
+Yash Taneja
+ 
+ 
+2
+ 
+70022300529
+ 
+B329
+ 
+Pravesh Jain
+ 
+ 
+3
+ 
+70022300445
+ 
+B309
+ 
+Harshit Jain
+ 
+ 
+ 
+Type of Project 
+\(Tick any one\
+ 
+Type of project
+ 
+Application
+ 
+Application
+ 
+TrueFrame
+-
+X is an explainable multi
+-
+modal AI media 
+authenticity verification system 
+designed to detect 
+deepfakes and AI
+-
+generated media in real time. It 
+combines spatial analysis using EfficientNet
+-
+B4, 
+frequency analysis using 2D
+-
+FFT, and audio analysis 
+using Mel
+-
+spectrogram CNNs. A late
+-
+fusion ensemble 
+combines the modalities, while Grad
+-
+CAM generates 
+heatmaps to explain the regions contributing to a Fake 
+prediction. The architecture is optimized for edge 
+deployment on Android/iOS using TFLite.
+ 
+Product
+ 
+ 
+Research
+ 
+ 
+ 
+Project details
+ 
+Project Title
+ 
+TrueFrame
+-
+X: Explainable Multi
+-
+Modal AI Me
+dia Authenticity Verification System for Real
+-
+Time 
+Mobile Platforms
+ 
+Project Objectives
+ 
+-
+time media authenticity verification system.
+ 
+AI
+-
+generated 
+media.
+ 
+-
+CAM heatmaps.
+ 
+ 
+Domain
+ 
+Artificial Intelligence and Machine Learning; Deepfake Detection; Explainable AI; Mul
+ti
+-
+Modal AI; 
+Edge AI / Mobile Computing
+ 
+Motivation
+ 
+The rapid growth of GANs and Diffusion models has made hyper
+-
+realistic synthetic media accessible, 
+creating risks such as social engineering, misinformation, biometric
+-
+authentication bypass, and 
+financial
+ 
+fraud. Existing solutions often focus on a single modality, provide black
+-
+box predictions, or 
+depend heavily on cloud GPUs. TrueFrame
+-
+X is motivated by the need for a more robust, explainable, 
+and mobile
+-
+oriented approach.
+ 
+Expected outcomes
+ 
+-
+mod
+al deepfake detection pipeline combining visual, frequency, and audio evidence.
+ 
+ 
+-
+CAM heatmaps that visually explain Fake classifications.
+ 
+-
+first/edge
+-
+ready architecture
+ 
+with TFLite optimization for real
+-
+time inference.
+ 
+-
+time dashboard/backend integration for authenticity verification.
+ 
+ 
+Latest References
+ 
+S No
+ 
+Publication \(Author, "Title", Journal/Book/Conference, Date, Page, Volume, year\
+ 
+1
+ 
+[28] 
+M. et al., 
+-
+Xplain: A Transparent Deepfake Detector for Consumer Electronics Based on Attention and Explainable 
+2073, 2026.
+ 
+2
+ 
+[30]
+ 
+Conference on Computer Vision \(ICCV\ 2025.
+ 
+3
+ 
+[29] 
+-
+Spatial 
+169380, 
+2025.
+ 
+4
+ 
+[4] Q. Bammey et al., "Explainable Deepfake Detection," IEEE Access, 2023.
+ 
+5
+ 
+[5] K. Patel et al., "Edge
+-
+based Deepfake Detection using Quantized EfficientNet," IEEE Access, 2024.
+ 
+ 
+Status of the project after Review 1
+ 
+Comments/Remarks
+ 
+ 
+Name and 
+Signature of the guide
+ 
+Dr. Naziya Hussain
+ 
+Signature: ____________________
+ 
+Name and signature of panel members for review 
+1
+ 
+ 
+ 
+Signature of HoD
+ 
+ 
+ 
+If any change in project title after review 1 presentation as per comments received from panel and areas of 
+concern to 
+be noted here:
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 

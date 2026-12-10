@@ -1,0 +1,77 @@
+name: deepguard
+description: Real-Time AI-Generated Media Detection System — Mobile App
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # HTTP & Networking
+  http: ^1.2.2
+  dio: ^5.7.0
+
+  # State Management
+  provider: ^6.1.2
+  shared_preferences: ^2.3.2
+
+  # UI & Design
+  google_fonts: ^8.1.0
+  flutter_svg: ^2.0.10+1
+  lottie: ^3.1.2
+  fl_chart: ^1.2.0
+  cached_network_image: ^3.4.1
+  shimmer: ^3.0.0
+
+  # Screen Capture & System
+  screenshot: ^3.0.0
+  permission_handler: ^12.0.1
+  device_info_plus: ^13.1.0
+
+  # Overlay (Floating Warning)
+  flutter_overlay_window: ^0.5.0
+
+  # Background Service
+  flutter_background_service: ^5.0.9
+  flutter_local_notifications: ^21.0.0
+
+  # Storage & Database
+  sqflite: ^2.3.3+1
+  path: ^1.9.0
+  path_provider: ^2.1.4
+
+  # Image Processing
+  image: ^4.2.0
+  image_picker: ^1.1.2
+
+  # Utilities
+  uuid: ^4.4.2
+  intl: ^0.20.2
+  logger: ^2.4.0
+  connectivity_plus: ^7.1.1
+
+  # Icons
+  cupertino_icons: ^1.0.8
+  flutter_launcher_icons: ^0.14.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/animations/
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/app_icon.png"
+  min_sdk_android: 21

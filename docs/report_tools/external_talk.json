@@ -1,0 +1,231 @@
+{
+ "talk": [
+  [
+   "Title",
+   "Yash",
+   "Good morning. We are Yash, Pravesh and Harshit, guided by Dr. Naziya Hussain. TrueFrame-X is a system that tells you whether a short video on your phone is a real person or a deepfake. We will tell the story in order: the problem, what others did, what we built, what went wrong when we tested it for real, and how we fixed it."
+  ],
+  [
+   "Outline",
+   "Yash",
+   "The outline follows the department format: objective, literature survey, problem statement, solution, implementation, result analysis, conclusions and references. We have added a short plain-language background so everyone is on the same page."
+  ],
+  [
+   "Objective",
+   "Yash",
+   "Our objective in one sentence: check short videos on a phone for face deepfakes and for fully AI-generated video, explain the verdict, and ship it as a working app, backend and dashboard."
+  ],
+  [
+   "Background",
+   "Yash",
+   "A quick primer so every term is clear. A face-swap deepfake puts one person's face on another's video. A fully AI-generated video is created from scratch, so there is nothing to find at the edge of a face. And phone video is hard because apps compress it, which wipes out tiny traces. We also define AUC, reel and Grad-CAM because we use them throughout."
+  ],
+  [
+   "Literature survey",
+   "Yash",
+   "From our literature review paper: detectors score above 90% on their own datasets, frequency cues break under compression, big pretrained models generalise better, and heatmaps give evidence. The gaps on the right are what we target, especially clean-benchmark bias and the lack of per-reel decisions."
+  ],
+  [
+   "Paper matrix 1",
+   "Yash",
+   "Part one of the paper matrix: the three benchmark datasets we use, FakeAVCeleb, a hybrid CNN-transformer and frequency analysis. Each row ends with the limitation we had to design around."
+  ],
+  [
+   "Paper matrix 2",
+   "Yash",
+   "Part two: boundary and frequency methods, then the foundation-model papers - CLIP, the universal fake detector and GenD - which are the basis of our final face model, and Grad-CAM for explanations."
+  ],
+  [
+   "Paper matrix 3 - latest references",
+   "Yash",
+   "Part three of the paper matrix: our three latest references. ViT-Xplain shows explainable output for everyday devices, which is why we show a heatmap and a three-state verdict. EVDO uses temporal evidence across frames, matching our per-reel vote. FakeRadar targets forgeries never seen in training, which is why we use a CLIP foundation model."
+  ],
+  [
+   "Paper matrix 4 - newest references",
+   "Yash",
+   "Part four: four newer references added after the interim review. Cozzolino shows a frozen CLIP backbone with a very small trained head generalises to unseen generators, which is our AI-video probe. DeMamba gives a million-scale video benchmark and a temporal detector; we keep a temporal model as future work. Effort adapts only a small part of a pretrained model, which is why version 6.1 tunes just the last two blocks. Deepfake-Eval-2024 reports that open-source detectors lose about half of their AUC on in-the-wild video, the same collapse we measured on phone video."
+  ],
+  [
+   "What the literature reports",
+   "Yash",
+   "This chart is from the comparison table of our literature review paper. Every study reports above 90% on its own dataset. The two red bars are the explainable and edge papers, below the mean - an accuracy versus deployability trade-off we wanted to break. And none was tested on phone video."
+  ],
+  [
+   "Problem statement",
+   "Yash",
+   "Here is the problem. The same model scores 98.3% AUC on clean benchmarks but 30.5% accuracy on social-media video and 30-40% in our first live trials. Our research question: can we reach at least 80% reel-level accuracy, in real time, from a phone?"
+  ],
+  [
+   "Limitations of existing solutions",
+   "Yash",
+   "Each row is a limitation of today's solutions and our matching answer: phone-channel training, per-reel voting, heatmap evidence, a live capture client, and thresholds chosen on reel-like validation data."
+  ],
+  [
+   "Proposed solution",
+   "Pravesh",
+   "Our idea is three moves. One: a generalising backbone, a CLIP vision transformer. Two: train it on video that looks the way phone video looks. Three: decide per reel, by vote, instead of trusting single frames. The five-step chain on top is what runs every second on the phone's captured screen."
+  ],
+  [
+   "System architecture",
+   "Pravesh",
+   "Left to right. The Android phone captures the screen once a second as a JPEG. The FastAPI backend, on a GPU, finds faces, runs the two models, takes a per-reel vote and creates a heatmap. Results go back to the phone as an alert, and into a database that feeds the web dashboard in red, which we show shortly."
+  ],
+  [
+   "Pipeline and decision logic",
+   "Pravesh",
+   "Per frame: a quality gate, person tracking, the face model, and a rule that a verified real face cannot be overridden by the AI probe. Per reel: a vote across clean frames. The table lists every final setting, all chosen on validation videos."
+  ],
+  [
+   "Implementation - Android app",
+   "Harshit",
+   "This is what a user sees. Screen one: the app watches Instagram and shows a small pill. Screen two: a deepfake alert, with a card asking whether the verdict was right. Screen three: a photo or video analyzer with the attention heatmap and a clear note that every result is an estimate, not proof."
+  ],
+  [
+   "Implementation - backend",
+   "Pravesh",
+   "The backend is a documented REST API. A frame costs about 0.15 seconds of model time and 0.25 to 0.32 seconds end to end on a 4 GB laptop GPU, so one frame per second is comfortable. It is secured with an API key and logs every detection. The screenshot slot is for the running terminal or the OpenAPI docs page."
+  ],
+  [
+   "Implementation - dashboard",
+   "Harshit",
+   "The dashboard is the monitoring side of the ecosystem. It shows every detection the phones send, confidence distributions and KPIs, and a feedback queue with the saved media, so a reviewer can audit the system. It is served by the same backend and built with React and Vite. Paste the two dashboard screenshots in the marked slots."
+  ],
+  [
+   "Datasets",
+   "Pravesh",
+   "About 155 thousand training crops from eight sources. The short bars are the phone-like ones - reels, our own clips and phone-channel crops - and we weighted them up. Splits are by person or video, so no one appears in both training and test."
+  ],
+  [
+   "Act 1 - baseline",
+   "Yash",
+   "Act one. We reproduced our paper: EfficientNet-B4 reaches 96.72% on Celeb-DF. Then we tested on data it had never seen: 0.634 on FaceForensics, and 0.390 on real Instagram reels - worse than guessing. It learned the dataset, not deepfakes. That finding drove the redesign."
+  ],
+  [
+   "Act 2 - foundation model",
+   "Yash",
+   "Act two. We swapped the CNN for a CLIP vision transformer and trained only its LayerNorms and a small head. FaceForensics AUC rose from 0.63 to 0.91, and in-the-wild social AUC from 0.39 to 0.83. We only show milestone models - the stepping-stone runs in between are documented in our hand-off notes."
+  ],
+  [
+   "Act 3 - benchmark champion",
+   "Yash",
+   "Act three: on benchmarks, our v6 model looks excellent - 0.983 AUC over 5,263 held-out videos, 94.9% of fakes caught, 6.6% of real flagged. But the social-media bar is lower, and at our shipped threshold only 16% of those fakes were caught. About 45% of that set is voice-over fakes with real faces, which no visual model can detect."
+  ],
+  [
+   "Act 4 - live reality",
+   "Harshit",
+   "Act four, the turning point. On a real phone, accuracy was 30 to 40 percent. We found four causes: the compression shortcut, a threshold tuned for the wrong job, single frames deciding a whole reel, and the app flipping between two people. Each has a fix."
+  ],
+  [
+   "Act 5 - teaching the phone channel",
+   "Pravesh",
+   "Act five, in plain words. The problem: our real training reels were compressed, our fake training videos were clean research clips. The model learned the shortcut blocky means real, sharp means fake, and on a phone everything is blocky, so it failed. The fix: take the clean real and fake videos and degrade them exactly like the app does - compress with x264, upscale to 1080, save as JPEG 92, crop the face. We made 8,926 such crops from 2,102 videos and trained on them. Now compression is the same for both classes, so it cannot give the answer away and the model has to find real manipulation traces. Paste screenshot 8: an original crop next to its phone-channel version."
+  ],
+  [
+   "Act 5 - one fix per cause",
+   "Pravesh",
+   "One fix for each cause from act four. Phone-channel training removes the compression shortcut. Thresholds are now chosen on validation reels and scored once on test. A reel is judged by a majority vote of its frames with at least two clean frames, and faces under 120 pixels are marked uncertain with person tracking. Together they take us from 30 to 40 percent in the first live trials to about 80 percent balanced accuracy on held-out phone-like video. These are different test sets, so we call it a direction, not a like-for-like gain."
+  ],
+  [
+   "Act 6 - v6, v6.1, v6.2",
+   "Yash",
+   "Act six. v6 is our benchmark model and stays as it is. After it we made two small releases. Version 6.1 tunes the last two blocks, adds phone-channel crops and re-chooses the threshold on validation data: 80 percent of fakes caught and 82 percent of real reels kept, against 78 and 81 for v6. Version 6.2 adds reels from our own feedback loop and is the build we deploy: it keeps 89 percent of real reels at the cost of fewer fakes caught, 71 percent. Balanced accuracy is about 80 percent for all three, so these are changes of operating point and small gains, not leaps. The AUC of v6.2 on unseen videos is slightly lower, and its gains on our own clips are not an unseen test."
+  ],
+  [
+   "Operating point",
+   "Yash",
+   "This chart explains the trade-off. Each line sweeps the threshold for one release; along a line you can only trade false alarms for caught fakes. The three lines are close, so the releases mostly differ in where we sit on the line. Version 6.1 sits at about 80 percent of fakes caught and 82 percent of real reels kept. Version 6.2, the deployed build, sits further towards fewer false alarms: about 89 percent of real reels kept and 71 percent of fakes caught. On the right, the same numbers side by side."
+  ],
+  [
+   "Evaluation metrics",
+   "Yash",
+   "Here is the confusion matrix of version 6.1 at its reference operating point (threshold 0.42, reel ratio 50 percent). True positives 99: fakes caught. False negatives 24: fakes missed. False positives 34: real reels wrongly flagged. True negatives 156: real reels correctly left alone. Precision is how often we are right when we say fake: 74.4%. Recall is how many fakes we find: 80.5%. Specificity is how many real reels we leave alone: 82.1%. F1 balances precision and recall at 77.3%. We report balanced accuracy, 81.3%, because the two classes differ in size."
+  ],
+  [
+   "AI-video probe",
+   "Yash",
+   "The second branch looks at the whole frame, with no face needed. On generators it never saw during training, it catches 88 to 92 percent of Sora 2 clips, 95 to 97 percent of Veo 3.1 and all 7 AI-drama Shorts, and leaves 97.5 percent of real Kinetics clips alone. A known miss: a photoreal image-to-video talking head. We show it because hiding it would be dishonest."
+  ],
+  [
+   "Feedback loop",
+   "Harshit",
+   "This is the feedback loop. After a verdict the user can tap Was this right. The clip and label go to the backend and show up in the dashboard queue. A reviewer checks them. Verified real reels become new real examples and missed fakes become new fake examples, and when we retrain the model learns from exactly the cases it got wrong. Important: we did not give feedback on every correct detection. We reported selected cases, mostly mistakes, so these labels are not an accuracy measure, and retraining is manual, not automatic."
+  ],
+  [
+   "Live validation",
+   "Harshit",
+   "Live testing: 10,600 detections logged. Paste the demo deepfake caught and a real reel marked authentic in the marked slots. Our demo deepfake is flagged, but it was in our training data, so we do not present it as an unseen test. Some studio-lit real reels can still flag, and the app says results are estimates."
+  ],
+  [
+   "Live demo plan",
+   "Harshit",
+   "Five demo steps: open the dashboard, open Instagram so the pill appears, play our deepfake clip to show the alert and the heatmap, play a real reel to show it stays calm, and tap Was this right to show feedback reaching the dashboard. If the network or GPU fails we have a recorded backup."
+  ],
+  [
+   "Conclusions",
+   "Yash",
+   "To conclude: a working end-to-end system, a finding the benchmarks hid, and a fix that gets about 80 percent balanced accuracy on phone-like video. Version 6.1 catches 80 percent of fakes and leaves 82 percent of real reels alone; version 6.2, which we deploy, leaves 89 percent of real reels alone. The limits are voice-over fakes, no temporal model, brand-new face-swap tools and a server GPU; audio and TFLite are future work. Thank you - we welcome your questions."
+  ],
+  [
+   "References 1",
+   "Yash",
+   "Reference list [1]-[10]. Numbers match the earlier presentations."
+  ],
+  [
+   "References 2",
+   "Yash",
+   "Reference list [11]-[20]. Numbers match the earlier presentations."
+  ],
+  [
+   "References 3",
+   "Yash",
+   "Reference list [21]-[30]. Numbers match the earlier presentations."
+  ],
+  [
+   "References 4",
+   "Yash",
+   "Reference list [31]-[35]: the newest references added after the interim review, with what each gave the project on the paper-matrix slide."
+  ]
+ ],
+ "shots": [
+  [
+   1,
+   "Live monitoring: floating pill over Instagram / YouTube"
+  ],
+  [
+   2,
+   "Deepfake alert + 'Was this right?' card"
+  ],
+  [
+   3,
+   "Photo / Video analyzer + Grad-CAM result"
+  ],
+  [
+   4,
+   "Terminal: backend running, or the /docs OpenAPI page"
+  ],
+  [
+   5,
+   "Dashboard: live detection feed + confidence KPIs"
+  ],
+  [
+   6,
+   "Dashboard: feedback / retraining queue with saved media"
+  ],
+  [
+   7,
+   "In-app example: a real reel wrongly marked deepfake"
+  ],
+  [
+   8,
+   "Side by side: original face crop vs phone-channel crop (blocky, soft)"
+  ],
+  [
+   9,
+   "Demo deepfake clip: DEEPFAKE alert"
+  ],
+  [
+   10,
+   "Real reel: AUTHENTIC result"
+  ]
+ ]
+}

@@ -1,0 +1,386 @@
+Scroll-Triggered Reel Analysis
+Feature Plan for the Mobile Deepfake Detector App (Instagram Reels and YouTube Shorts)
+Execute after the 3-day accuracy and demo plan. Companion to: Deepfake_Detector_Final_3Day_Plan.docx
+1. Goal, Scope and Assumptions
+Goal:
+ while the user scrolls through Instagram Reels or YouTube Shorts on their phone, the app detects each new reel, analyzes it with the deepfake model, and shows a result notification for that reel when enough evidence has been collected.
+Target flow
+User watches a reel, then swipes.
+Swipe detected and the new reel settles on screen.
+Start a new analysis session; capture frames (and audio) from the screen.
+Face detection and quality filtering.
+Deepfake model produces per-frame and per-modality scores.
+Collect multiple predictions and apply temporal aggregation.
+Result ready? If yes, show the result badge and notification. If no, keep analyzing until a timeout, then show Uncertain or No face.
+Assumptions (change if wrong)
+Android
+ phone (iOS blocks most of this; see Appendix D). Android 10 or newer; Android 14 or newer behaves slightly differently for screen capture.
+The app watches the user's 
+own screen with their consent
+; it does not hook into Instagram or YouTube, it observes pixels and audio.
+A working detector (the v1.1 pipeline from the 3-day plan) already exists and can be reached through a simple API.
+This is a research / capstone app installed directly (sideloaded), not published on a public app store.
+Model location is not yet decided: Phase 3 uses a laptop server over Wi-Fi; Phase 5 optionally moves it on-device.
+2. What Is and Is Not Possible
+Need
+How it is done
+Limit / risk
+See the reel
+MediaProjection screen capture into a VirtualDisplay and ImageReader.
+Needs user consent each session; a persistent notification is required; some content may be blocked or black (DRM / secure flag).
+Hear the reel
+AudioPlaybackCapture (Android 10+) through the same projection.
+Apps can opt out of being captured; test with Instagram and YouTube early. Fallback: video-only.
+Know the user swiped
+Accessibility service events plus a vision check on captured frames.
+Accessibility events are noisy and can be missed; the vision check is the safety net.
+Show a result over the reel
+Floating overlay (display over other apps) plus a normal notification.
+Needs overlay and notification permissions; heads-up notifications are easy to miss.
+Keep running
+Foreground service with the screen-capture service type.
+Phone makers may kill background apps; request battery-optimization exemption.
+Run the model
+Laptop server over Wi-Fi first; on-device TFLite or ONNX Runtime later.
+Server needs network; on-device needs conversion and re-validation of accuracy.
+Policy note:
+ accessibility services and screen capture are restricted on public app stores and by platform terms. Keep this as a sideloaded research demo, process data locally, store nothing by default, and do not publish it without checking the current store and platform policies.
+3. Architecture
+Component
+Responsibility
+ScreenCaptureService
+Foreground service; owns MediaProjection; delivers downscaled frames (about 540x960) at 5-8 fps; optional audio capture.
+ScrollDetector
+Combines accessibility scroll events with a vision-based vertical-shift detector; emits SWIPE_START and SETTLED events.
+SessionManager
+State machine (Idle, Swiping, Settling, Analyzing, Done); creates a new session_id on each new reel; cancels old work.
+FramePipeline
+Face detection, tracking, quality gate (size, blur, pose), crop and encode.
+InferenceClient
+Sends face crops and audio chunks to the model (WebSocket to laptop, later on-device); receives scores.
+Aggregator
+Sliding window and EMA per session, calibrated threshold, readiness rules, Real / Fake / Uncertain.
+ResultOverlay and Notifier
+Floating badge, optional expanded details, system notification, haptic feedback.
+DebugPanel and Logger
+Shows session id, state, motion value, frame count, latency; opt-in logging for testing.
+Keep the 
+SessionManager and Aggregator as plain logic with no Android dependencies
+ so they can be unit-tested on a laptop using recorded timelines of motion values and scores. This is where most bugs will be.
+4. Detailed Design
+4.1 Screen Capture
+Start a foreground service with the media-projection service type before creating the projection (required on Android 14 and newer). Request a fresh consent each time the app starts capturing.
+Capture at reduced size (about 540x960) and 5-8 fps; reduce to 2-3 fps while the state is Idle or Done to save battery.
+Run capture, detection and networking on separate threads or coroutines with bounded queues; drop the oldest frame when behind instead of building latency.
+Stop capture when the screen turns off or when the foreground app is not Instagram or YouTube.
+Newer Android versions may let the user share a single app instead of the full screen; either works, but full screen makes overlay placement simpler.
+4.2 Detecting a New Reel
+Do not rely on one signal. A scroll event does not say which reel is showing or when the swipe has finished, and screen content can change for reasons other than a swipe.
+Signal
+How
+Role
+A. Accessibility events
+Listen for scroll and window-content-changed events from the Instagram and YouTube packages; debounce.
+Early hint that a swipe is happening; also tells you the target app is in the foreground.
+B. Vertical shift
+Between consecutive downscaled grayscale frames, estimate global vertical translation (phase correlation or row-profile matching).
+A swipe shows a large whole-frame vertical shift; a normal cut or video motion does not.
+C. Stillness after motion
+Motion below threshold for about 300-400 ms after a swipe.
+Marks the reel as settled; start the analysis session now.
+D. Content change
+Perceptual hash (dHash) of the central video area compared with the previous reel's recent frames.
+Confirms the content is really different; blocks false triggers from pausing or overlays.
+Rule:
+ a new session starts only when (B or A) is followed by (C), and (D) confirms a different video. An ordinary scene cut inside a reel only resets the smoothing buffer and keeps the same session. Starting values (tune on recordings): swipe if vertical shift is more than about 15% of the frame height within a few frames; still if shift is under about 1%; settle time 350 ms; hash distance threshold chosen from recordings.
+Edge cases
+Situation
+Handling
+Fast consecutive swipes
+Cancel the current session at each swipe start; only the last settled reel gets analyzed.
+Swipe back to the previous reel
+Treat as a new session (new session_id); optionally cache the earlier result by content hash.
+Tap to pause or resume
+No vertical shift and no content change, so no new session.
+Comments or share sheet opens
+Detect by a large UI change without a swipe pattern; pause analysis, resume when closed.
+Ads inside the reel feed
+May look like reels; analyze like any other, but label the badge normally; do not assume content type.
+Reels with no face or tiny faces
+Show No face quickly (after about 2 s of no valid detections) instead of waiting for the timeout.
+Multiple faces
+Track faces separately; report the highest-risk track and show how many faces were analyzed.
+Screen rotation, split screen, picture-in-picture
+Pause analysis and show nothing; resume in portrait full screen.
+Our own overlay in the frame
+Capture can include the overlay; exclude the overlay region from detection or hide it when sampling.
+4.3 Face Detection and Quality Gate
+Use an on-device face detector (ML Kit or MediaPipe) on each captured frame; track faces with a simple IoU tracker.
+Gate: minimum face height (start at about 80 px in the captured frame), blur (variance of Laplacian), head pose, occlusion; reject and count rejected frames.
+Crop with the same margin and resize settings as the training pipeline (parity test again on phone-captured frames).
+Ignore regions covered by app UI (like, comment and share buttons, captions) so overlay icons are not mistaken for faces.
+4.4 Inference
+Option
+How
+Trade-off
+A. Laptop server (Phase 3)
+Phone sends face crops (JPEG) and short audio chunks over a WebSocket on the same Wi-Fi; laptop runs the existing Python model and returns scores.
+Fastest to integrate and keeps accuracy identical; needs network, so carry a hotspot as backup.
+B. On-device (Phase 5, optional)
+Convert the model to TFLite or ONNX Runtime Mobile, use GPU / NNAPI delegate, quantize only if accuracy is re-validated.
+Works offline and lower latency; conversion risk and possible accuracy change; re-run calibration.
+Send only cropped faces and audio chunks, never full screens; do not store them on either side by default.
+Audio: capture 1-2 s PCM chunks at the training sample rate, run voice-activity detection, and send only speech chunks; if audio capture is blocked, run video-only and show that in the debug panel.
+4.5 Aggregation and Result Readiness
+Rule
+Value (starting point; tune)
+Minimum evidence
+At least 12 frames that passed the face and quality gate (about 2-3 s of screen time).
+Early decision
+Smoothed score stays clearly above the fake threshold or below the real threshold for several consecutive windows.
+Timeout
+6-8 s without enough valid frames gives Uncertain; about 2 s with no face gives No face.
+Updates
+Result may update if later evidence changes it; show the final state when the reel changes or the user stays.
+Staleness
+Every request carries session_id; ignore any response whose session_id is not the active one.
+Threshold
+Taken from the calibrated validation data collected through this same screen-capture path (see 4.7).
+4.6 Result UI and Notification
+State
+Display
+Analyzing
+Small neutral badge with a spinner at the top or side of the reel, away from buttons.
+Real
+Green badge: "Likely real" with confidence; fades after about 4 s, tap to reopen.
+Fake
+Red badge: "Likely manipulated" with confidence and a short "tap for details"; also send a system notification and a short vibration.
+Uncertain
+Amber badge: "Not sure" with the reason (low quality, audio and video disagree, short clip).
+No face / Error / Offline
+Grey badge with the reason; never leave the badge stuck on Analyzing.
+Details panel (tap): per-modality scores, score timeline, frames analyzed, rejected frames; useful for the demo and for explaining the result.
+Wording must stay probabilistic ("likely", with confidence); never state that a named person is fake.
+Settings: enable or disable, sensitivity (threshold preset), show details, debug mode.
+4.7 Keep Accuracy Aligned with the App
+Screen-captured frames are lower quality than the original video (scaling, extra compression, UI). Collect the validation and test reels 
+through this capture path
+ and re-calibrate temperatures, fusion and threshold on them. Otherwise the app will behave differently from what you measured on the laptop.
+5. Phased Roadmap
+About 10 working days for the full plan. A 4-day fast track is given afterwards.
+Phase
+Time
+Work
+Done when
+0. Feasibility spikes
+0.5 day
+Capture Instagram and YouTube without black frames; test audio capture; check that accessibility events fire on swipes; test overlay drawing over both apps.
+Go / no-go list written; fallbacks chosen for anything blocked.
+1. Skeleton
+2 days
+Foreground service, capture, overlay with dummy results, state machine driven by accessibility events only.
+Every swipe shows Analyzing then a dummy result on the right reel.
+2. Reliable swipe detection
+2 days
+Vertical-shift and hash detection; recording harness with ground-truth swipe timestamps; unit tests on recorded timelines.
+Trigger precision and recall measured on 50+ swipes; false triggers understood.
+3. Pipeline and inference
+2 days
+Face detection and gate on phone; Wi-Fi WebSocket to the laptop model; aggregation and readiness rules; stale-result protection.
+End-to-end result for face reels within about 3 s; no stale results.
+4. Hardening
+2 days
+Edge cases (Section 4.2), reconnect logic, battery and thermal tuning, adaptive fps, settings screen, opt-in logging.
+30-minute scrolling session without crash, leak or runaway battery use.
+5. Optional extras
+1-2 days
+On-device model and re-calibration; audio branch refinements; result caching for swipe-back.
+Same decisions as the server on a fixed test set (within tolerance).
+6. Evaluation and demo
+1 day
+Run the test matrix (Section 6); record a backup video; write the demo script.
+Metrics table and backup recording ready.
+4-Day Fast Track
+Day
+Scope
+1
+Phase 0 spikes and Phase 1 skeleton (capture, overlay, accessibility trigger, dummy results).
+2
+Vision-based swipe check (shift plus stillness) with a quick recording test; face detection and gate.
+3
+Laptop WebSocket inference, aggregation, readiness rules, stale protection.
+4
+Edge cases that matter for the demo (fast swipes, no face, pause), 30-swipe test, backup recording.
+6. Testing and Metrics
+Metric
+How to measure / target
+New-reel detection precision and recall
+Record screen videos while swiping (50+ swipes) and log the true swipe times; compare with detected sessions. Aim for very few missed swipes and near-zero false sessions.
+Detection latency
+Time from the swipe settling to the Analyzing badge; target under about 0.5 s.
+Time to result
+Settle to final badge for reels with faces; target about 3 s median.
+Stale or wrong-reel results
+Must be zero in the 30-swipe test, including fast swipes.
+Resource use
+CPU, memory, temperature and battery drain over 30 minutes of scrolling; frame drop rate.
+Accuracy on the capture path
+Same metrics as the 3-day plan on reels captured through the app.
+Test matrix
+Dimension
+Cases
+Notes
+App
+Instagram Reels, YouTube Shorts
+Test both for trigger, capture and audio.
+Content
+Single face, multiple faces, no face, heavy filters, text overlays, ads
+Compare with the false-positive buckets from the accuracy plan.
+User behaviour
+Slow swipe, fast swipes, swipe back, pause, open comments
+Check state machine transitions.
+Network
+Good Wi-Fi, hotspot, dropped connection
+Reconnect and Offline badge.
+Device state
+Battery saver on, 30-minute session, other notifications arriving
+Check that the service survives.
+7. Performance and Battery Budget
+Process only when Instagram or YouTube is in the foreground and the screen is on.
+Low frame rate while Idle or Done; raise only while analyzing.
+Skip analysis frames during the swipe animation.
+Downscale early; send small face crops, not frames; compress with moderate JPEG quality.
+Cap the work queue; drop the oldest frame; log drops.
+Watch device temperature; reduce fps if it throttles.
+8. Privacy, Permissions and Responsible Use
+Show a clear consent and explanation screen before requesting capture, accessibility and overlay permissions.
+Keep the persistent foreground notification visible while capturing; provide a one-tap Stop.
+Process locally or on your own laptop over a private network; do not send data to third parties; do not store frames or audio unless the user turns on debug logging.
+Use clips you have the right to show in demos and avoid showing other people's private content.
+Respect platform terms and store policies; keep this as a research prototype.
+Present outputs as probabilities with an Uncertain state; never label a real person as fake.
+9. Executing This Plan in Antigravity
+Check Antigravity's current documentation for feature names. Because this is an Android app, remember that agents cannot press buttons on your phone: 
+you run and observe the app on a real device
+ (USB debugging), and agents write code, tests and tooling.
+9.1 Setup
+Create a repo with: app/ (Android), core/ (pure Kotlin or Python logic for SessionManager and Aggregator), server/ (laptop inference), tools/ (recording and evaluation scripts), docs/ (PROTOCOL.md, PERMISSIONS.md), tests/.
+Write PROJECT_CONTEXT.md with: goal and flow (Section 1), architecture (Section 3), readiness rules (4.5), message protocol (Appendix B) and the guardrails below; point every agent session to it.
+Use planning mode and read the plan before approving; keep core logic separate so agents can test it without a phone.
+9.2 Prompt Sequence
+Prompt
+Text to paste
+F1 Feasibility spikes
+Create a minimal Android project with a foreground service using MediaProjection that shows live capture frame rate and mean brightness, an accessibility service that logs scroll and content-change events from com.instagram.android and the YouTube app, and an overlay that draws a test badge over other apps. Add a debug screen with these values. Do not add any model code yet.
+F2 State machine
+In core/, implement SessionManager as pure logic with states Idle, Swiping, Settling, Analyzing, Done, driven by events: accessibility scroll hint, vertical-shift value, content-hash distance, and timestamps. Starting thresholds as in the plan, all configurable. Write unit tests using recorded timelines for: single swipe, fast swipes, swipe back, pause, comments open, and in-reel scene cut. Every new session increments session_id and cancels old work.
+F3 Vision swipe detector
+Implement the vertical-shift estimator on downscaled grayscale frames and a dHash content-change check on the central video area. Add tools/record_and_label that records a screen video with swipe timestamps and an evaluation script that reports precision, recall and detection latency of new-reel detection.
+F4 Face pipeline
+Add on-device face detection and IoU tracking, a quality gate (face size, blur, pose) with counters for rejected frames, and cropping that uses the shared margin and resize settings from the model repo. Add a parity test comparing crops from the phone pipeline with the Python pipeline on the same saved frame.
+F5 Inference client and server
+Implement the WebSocket protocol in docs/PROTOCOL.md: phone sends face crops and audio chunks with session_id and idx; the laptop server runs the existing detector and returns scores. Add reconnect with backoff, bounded queues, and logic that drops responses for stale session_id values.
+F6 Aggregation and UI
+Implement the Aggregator readiness rules (minimum frames, early decision, timeout, no-face) using calibrated thresholds loaded from config. Implement the overlay states (Analyzing, Real, Fake, Uncertain, No face, Offline), a details panel, a system notification and haptic feedback for Fake. Badge must never stay stuck on Analyzing.
+F7 Hardening
+Add adaptive fps, stop on screen off or wrong foreground app, battery and temperature logging, the settings screen, opt-in logging, and a 30-minute soak test script that reports crashes, memory growth and frame drops.
+F8 Optional on-device
+Export the model to ONNX or TFLite, validate outputs against the Python model on a fixed test set, benchmark latency with GPU or NNAPI delegates, and re-run calibration on screen-captured validation reels.
+9.3 Guardrails
+Agents must not collect, store or upload real users' frames; use your own recordings for tests.
+Every threshold must be a config value with the test or measurement that justified it.
+The state machine and aggregator need unit tests before any UI work depends on them.
+Review permission and manifest changes yourself; never let an agent add permissions silently.
+Time-box each prompt; if it is not working in the box, take the simpler version.
+10. Risks and Fallbacks
+Risk
+Fallback
+Capture returns black frames in a target app
+Test early; fall back to the other app or to mirroring the phone to a laptop for the demo.
+Audio capture blocked
+Video-only mode with a visible "audio unavailable" status; document as a limitation.
+Accessibility events unreliable
+Rely on the vision-based swipe detector alone.
+Vision detector misfires (pauses, overlays)
+Tighten thresholds, require hash change, add the settle delay; evaluate on recordings.
+Wi-Fi unavailable at demo venue
+Phone hotspot to the laptop, or pre-recorded clip replay mode.
+Phone overheats or kills the service
+Lower fps, exempt from battery optimization, keep the phone cool and charged.
+Results differ from laptop accuracy
+Re-calibrate on screen-captured reels (Section 4.7).
+Platform update changes behaviour
+Pin the device and OS version used for the demo; do not update before the evaluation.
+Appendix A: Session State Machine (pseudo-code)
+Starting point for the pure-logic core. Values such as thresholds and the settle time are configuration.
+enum class S { IDLE, SWIPING, SETTLING, ANALYZING, DONE }
+ 
+class SessionManager(val cfg: Config, val agg: Aggregator, val ui: Overlay) {
+    var state = S.IDLE
+    var sessionId = 0L
+    private var stillSince = 0L
+ 
+    fun onFrame(shiftFrac: Float, hashDist: Int, scrollHint: Boolean, now: Long) {
+        val moving = shiftFrac > cfg.swipeShift || scrollHint
+        when (state) {
+            S.ANALYZING, S.DONE, S.IDLE -> if (moving) { cancelCurrent(); state = S.SWIPING }
+            S.SWIPING -> if (shiftFrac < cfg.stillShift) { stillSince = now; state = S.SETTLING }
+            S.SETTLING -> when {
+                shiftFrac > cfg.stillShift -> state = S.SWIPING
+                now - stillSince >= cfg.settleMs && hashDist >= cfg.hashThresh -> startSession()
+                now - stillSince >= cfg.settleMs -> state = S.ANALYZING // same video: resume
+            }
+        }
+    }
+ 
+    private fun startSession() {
+        sessionId++
+        agg.reset()
+        ui.show("Analyzing", sessionId)
+        state = S.ANALYZING
+    }
+ 
+    private fun cancelCurrent() { ui.hide(); agg.cancel() }
+ 
+    fun onScores(sid: Long, scores: Scores) {
+        if (sid != sessionId) return          // stale result, ignore
+        val r = agg.update(scores)
+        if (r.ready) { ui.showResult(r); state = S.DONE }
+    }
+}
+Appendix B: Phone-Server Message Protocol
+// phone -> server
+{"type":"frame","session_id":42,"idx":7,"ts":1739876543210,"jpeg_b64":"..."}
+{"type":"audio","session_id":42,"ts":1739876543400,"sr":16000,"pcm_b64":"..."}
+{"type":"cancel","session_id":42}
+ 
+// server -> phone
+{"type":"scores","session_id":42,"idx":7,"video_logit":0.8,"audio_logit":-0.3,"quality":0.9}
+{"type":"error","session_id":42,"message":"model busy"}
+ 
+// aggregation (calibration, fusion, thresholds) can run on the phone side
+// using the config exported from the validation step.
+Appendix C: Permission and Setup Checklist
+Item
+Notes
+Screen-capture consent
+Shown by the system each time capture starts; start from a visible button.
+Foreground service with media-projection type
+Required on newer Android; declare in the manifest and start before creating the projection.
+Accessibility service enabled
+User enables it in system settings; restrict it to the Instagram and YouTube packages.
+Display over other apps
+Needed for the floating badge; user grants in settings.
+Notification permission
+Needed on Android 13 and newer for the result notification.
+Record-audio permission
+Needed for playback audio capture.
+Battery-optimization exemption
+Reduces the chance of the service being killed.
+Same Wi-Fi or hotspot as the laptop
+Test the connection before the demo.
+Appendix D: If the Phone Is an iPhone
+Screen capture goes through ReplayKit: the user must start a broadcast manually, and the broadcast extension has tight memory limits.
+There is no accessibility-style access to scroll events in other apps; swipe detection would be vision-only.
+Apps cannot draw a floating badge over other apps; results can only appear as notifications or inside your own app.
+Practical option: mirror the iPhone to a laptop and run capture, swipe detection, analysis and the badge on the laptop; use the same session logic from this plan.

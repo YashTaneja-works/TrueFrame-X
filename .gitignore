@@ -1,0 +1,60 @@
+# Environments and build output
+venv/
+node_modules/
+.dart_tool/
+build/
+dist/
+__pycache__/
+.pytest_cache/
+*.pyc
+.gradle/
+ephemeral/
+
+# Data, models, APKs, and local runtime state (too large or private)
+datasets/
+Video/
+models/
+backend/models/
+backend/data/
+backend/logs/
+release/
+*.pt
+*.pth
+*.joblib
+*.onnx
+*.apk
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Secrets and machine-specific settings
+.env
+backend/.env
+android_app/android/local.properties
+*.jks
+*.keystore
+key.properties
+kaggle.json
+hf_token.txt
+ngrok.yml
+
+# Heavy academic submission binaries & personal files (kept local)
+Final/
+Template/
+resume/
+docs/Plagiarism_Undertaking_*
+docs/plans/*.docx
+docs/presentations/*.pptx
+docs/reports/*.docx
+docs/reports/*.pdf
+docs/papers/*.pdf
+docs/report_tools/*.docx
+docs/report_tools/*.pdf
+
+# Editor / OS / local tool clutter
+~$*
+.vscode/
+.idea/
+.github/modernize/
+Thumbs.db

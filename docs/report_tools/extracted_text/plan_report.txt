@@ -1,0 +1,482 @@
+# Final_Deepfake_Model_Improvement_Plan_Report.docx
+
+FINAL MODEL IMPROVEMENT PLAN
+
+Real-Time Deepfake Detection for Social-Media Reels
+
+Prepared as a practical engineering plan for diagnosing, improving, validating, and deploying the current deepfake detection system.
+
+Project context: Celeb-DF-trained detector • reported benchmark ≈96.8% accuracy and ≈96.8% AUC • target: reliable real-time detection on social-media Reels
+
+This document is an improvement/engineering plan, not a replacement for the final academic report. It is designed to guide implementation and testing before claiming improved performance.
+
+1. Executive Summary
+
+The current project demonstrates strong performance on the Celeb-DF benchmark, with approximately 96.8% reported accuracy and 96.8% AUC. However, the detector becomes unreliable when exposed to real social-media Reels. Based on the project information available, the first conclusion should not be that the neural network is fundamentally bad. The more likely issue is a mismatch between the data and processing conditions used during training/evaluation and those encountered during real-time deployment.
+
+The system effectively has two different environments. In the benchmark environment, the model receives relatively controlled face crops derived from a known dataset. In deployment, it receives compressed, resized, filtered, variable-quality video containing changing faces, motion blur, occlusion, lighting variation, and imperfect face detections. A frame-level classifier can therefore obtain a high offline score while producing unstable predictions on real videos.
+
+The recommended strategy is consequently diagnosis-first, improvement-second. Before changing the backbone or simply training for more epochs, the project should audit the train/test split, reproduce the exact inference pipeline, measure face-crop quality, test cross-domain robustness, simulate Reel-like degradation, and introduce video-level temporal aggregation. Only after these tests should architecture or training changes be selected.
+
+The final target is a robust pipeline: video input → frame sampling → face detection/tracking → face-quality filtering → deepfake classifier → temporal aggregation → calibrated confidence → REAL / FAKE / INSUFFICIENT EVIDENCE. The system should be evaluated at both frame level and video level, with special attention to performance on unseen real-world content.
+
+2. Project Situation and Core Diagnosis
+
+2.1 What is working
+
+The current model has achieved a strong reported benchmark result on Celeb-DF: approximately 96.8% accuracy and 96.8% AUC.
+
+A working deepfake classification pipeline already exists, so the project should be improved incrementally rather than rebuilt blindly.
+
+The project has a clear deployment goal: real-time detection of deepfakes in social-media Reel-style videos.
+
+2.2 What is not working
+
+The detector is unreliable on real Reels despite the high Celeb-DF benchmark result.
+
+Frame-level predictions can fluctuate when the face is blurred, partially occluded, poorly cropped, compressed, or temporarily missed by the detector.
+
+The distribution of real Reels is substantially different from the training/evaluation distribution.
+
+2.3 Most probable causes, in priority order
+
+3. Improvement Objective
+
+The objective is not simply to increase Celeb-DF accuracy. The objective is to improve generalization to unseen, compressed, real-world Reel-style videos while maintaining real-time performance.
+
+4. Phase 0 — Freeze the Current Baseline
+
+Before making any improvement, create a reproducible baseline. Otherwise, later gains or losses cannot be attributed to a specific change.
+
+Freeze the current model weights, preprocessing, face detector configuration, threshold, frame sampling policy and inference code.
+
+Record the exact dataset split and confirm whether splitting was performed by video rather than individual frames.
+
+Record model input size, normalization, color format, face-crop rule, detector confidence threshold and aggregation rule.
+
+Run the current system on a fixed validation/test set and save predictions, probabilities and video IDs.
+
+Create a versioned baseline report containing accuracy, precision, recall, F1, ROC-AUC, confusion matrix, inference FPS and latency.
+
+Do not change the architecture, threshold, dataset and inference pipeline simultaneously. Every experiment should change one major factor at a time.
+
+5. Phase 1 — Data-Split and Evaluation Audit
+
+5.1 Verify the split
+
+Train/validation/test separation must be performed at the video level, not at the frame level.
+
+Where identities are available, perform an identity-disjoint test so the same person does not appear in both training and evaluation.
+
+Check duplicate or near-duplicate videos and frames.
+
+Keep the final test set untouched until model selection is complete.
+
+5.2 Recalculate the reported metrics
+
+The equality of the reported accuracy and AUC values is not automatically an error, but it is sufficiently unusual to justify a metric calculation audit. Recompute ROC-AUC from continuous prediction scores/probabilities, not from hard class labels, and confirm that the same samples and labels are used for both metrics.
+
+5.3 Required evaluation sets
+
+6. Phase 2 — Face-Crop and Input-Pipeline Audit
+
+This phase is critical because the classifier can only work with the face crop it receives. A high-quality classifier supplied with a bad crop will still produce unreliable predictions.
+
+6.1 Log every frame
+
+Original frame width and height.
+
+Face bounding-box width and height.
+
+Face detector confidence.
+
+Crop dimensions before and after resizing.
+
+Blur/quality score.
+
+Fraction of face crop occupied by the detected face.
+
+Occlusion indicators where available.
+
+Classifier probability/score.
+
+Final video-level score.
+
+6.2 Define valid-frame rules
+
+A frame should not automatically contribute to the final decision when the face is too small, heavily blurred, mostly occluded, outside the image, or detected with very low confidence. Invalid frames should be skipped or assigned insufficient evidence rather than treated as strong REAL or FAKE evidence.
+
+6.3 Add tracking where practical
+
+Face tracking can reduce identity switching and crop jitter between frames. The goal is not to build a complex tracking system immediately; a stable face association mechanism is sufficient for the first improved version.
+
+7. Phase 3 — Reel-Style Robustness Experiment
+
+Create controlled variants of the current test videos so the project can determine exactly which transformations cause the model to fail.
+
+For every variant, report accuracy, AUC, F1 and score distributions. If performance collapses after a specific transformation, that experiment identifies a concrete robustness weakness rather than merely showing that the model is 'bad'.
+
+8. Phase 4 — Training Improvements
+
+8.1 First priority: realistic augmentation
+
+If the robustness experiment confirms sensitivity to Reel-like transformations, introduce training augmentation that mimics the deployment domain.
+
+Random resizing and downscaling.
+
+JPEG/video-like compression augmentation.
+
+Mild blur and motion blur.
+
+Brightness and contrast variation.
+
+Color and sharpening variation.
+
+Small crop/alignment variation.
+
+Occlusion simulation where appropriate.
+
+Resolution variation.
+
+Augmentations should be realistic and moderate. Excessive augmentation can remove the very artifacts needed for detection and can make training unrealistic.
+
+8.2 Class balance and sampling
+
+Keep REAL and FAKE classes reasonably balanced during training.
+
+Avoid allowing a small number of videos or identities to dominate the training set.
+
+Sample multiple frames from each video while preventing one video from overwhelming an epoch.
+
+Prefer video-aware sampling so the model sees diverse identities and scenes.
+
+8.3 Fine-tuning strategy
+
+Start from the current working model rather than immediately replacing it. Fine-tune with the improved augmentation and verified data split. Compare against the frozen baseline.
+
+If the project later adds external real-world data, use it deliberately: training data should be representative of the deployment environment, while the final real-world test set should remain isolated.
+
+9. Phase 5 — Video-Level Decision System
+
+A Reel is a video, not a single image. The final system should therefore make a video-level decision from multiple reliable frames.
+
+9.1 Recommended first implementation
+
+Sample a fixed number of frames over the video or sliding real-time window.
+
+Detect and track the face.
+
+Reject frames failing minimum quality requirements.
+
+Run the classifier only on valid face crops.
+
+Collect probability scores from valid frames.
+
+Aggregate scores using a robust statistic such as median or a trimmed mean.
+
+Return REAL or FAKE only when sufficient valid evidence exists; otherwise return INSUFFICIENT EVIDENCE.
+
+9.2 Initial operating configuration
+
+Use approximately 20–30 valid frames for an initial video-level experiment, then tune the number using validation data. This is a starting point, not a fixed final requirement.
+
+Compare mean, median, trimmed mean and majority voting. Median/robust aggregation is a strong initial baseline because a few corrupted frames should not dominate the video decision.
+
+10. Phase 6 — Threshold and Confidence Calibration
+
+Do not choose the final REAL/FAKE threshold by intuition or by forcing the validation accuracy to a desired value.
+
+Use a held-out validation set to select the operating threshold.
+
+Plot ROC and precision-recall curves.
+
+Report false-positive rate and false-negative rate at the selected threshold.
+
+Evaluate calibration so a probability such as 0.90 corresponds reasonably to high-confidence predictions.
+
+Consider an uncertainty/insufficient-evidence region rather than forcing every video into REAL or FAKE.
+
+For a real-time social-media detector, a three-state or four-state output can be more defensible than a forced binary decision: REAL, FAKE, UNCERTAIN, and/or INSUFFICIENT EVIDENCE.
+
+11. Phase 7 — Model Architecture Changes Only If Needed
+
+Architecture changes should be evidence-driven. If the existing model remains weak after correcting data, input quality, augmentation and temporal aggregation, then compare stronger architectures under the same protocol.
+
+Do not jump directly to a large transformer or a much heavier network. A model that is slower but still receives poor crops and out-of-domain inputs will not solve the core deployment problem.
+
+12. Recommended End-to-End Architecture
+
+The improved production pipeline should be structured as follows:
+
+INPUT REEL → FRAME SAMPLING → FACE DETECTION → FACE TRACKING/ASSOCIATION → FACE QUALITY FILTER → FACE CROP NORMALIZATION → DEEPFAKE CLASSIFIER → TEMPORAL SCORE AGGREGATION → CONFIDENCE CALIBRATION → REAL / FAKE / INSUFFICIENT EVIDENCE
+
+Module responsibilities
+
+13. Real-Time Performance Plan
+
+Accuracy and speed must be evaluated together. The system should not repeatedly run expensive processing on every frame if the same information can be obtained from a controlled sampling strategy.
+
+Measure end-to-end latency, not only neural-network inference time.
+
+Measure FPS under realistic video resolutions.
+
+Separate face detection time, classification time and aggregation overhead.
+
+Use frame skipping/sampling when necessary.
+
+Avoid processing duplicate or unusable frames.
+
+Optimize only after the accuracy pipeline is stable.
+
+14. Antigravity Implementation Specification
+
+Use the following order when implementing the improvement in the coding environment. The purpose is to make each stage testable and reversible.
+
+Create a baseline experiment directory and save the current model/configuration without modifying it.
+
+Implement an evaluation script that runs the exact current preprocessing and inference pipeline on video files.
+
+Implement video-level splitting checks and produce a dataset audit report.
+
+Add per-frame diagnostic logging: frame index, detector confidence, crop size, quality score, classifier score and validity.
+
+Create the Reel-style degradation benchmark and compare clean versus degraded performance.
+
+Implement face-quality filtering and stable face association/tracking.
+
+Implement temporal aggregation with mean, median, trimmed mean and majority voting.
+
+Build a validation-only threshold selection/calibration module.
+
+Train a second model using realistic deployment augmentations while keeping the original baseline untouched.
+
+Compare baseline versus improved model on identical test sets.
+
+Run a fixed real-Reel evaluation set and save video-level predictions.
+
+Measure real-time FPS/latency and optimize the final pipeline without changing the evaluation protocol.
+
+Only if generalization remains poor, test alternative backbones or temporal architectures.
+
+Generate final plots, confusion matrices, ROC/PR curves, calibration plots and an experiment table for the academic report.
+
+15. Experiment Tracking Template
+
+Fill the table from actual experiments. Do not insert expected values into the final report.
+
+16. Success Criteria
+
+The project should be considered improved only when there is evidence of better real-world behavior, not merely a higher benchmark score.
+
+The train/test split is verified to be video-level and, where possible, identity-disjoint.
+
+The reported benchmark metrics are reproducible from a fixed script.
+
+The exact deployment preprocessing pipeline is evaluated offline.
+
+Face-crop failures are measurable rather than guessed.
+
+The detector is tested under Reel-like compression, resizing and blur.
+
+Video-level aggregation reduces prediction instability.
+
+The final threshold is selected from validation data and documented.
+
+Real-Reel performance is reported on a fixed held-out set.
+
+False positives and false negatives are explicitly analyzed.
+
+Real-time FPS and latency are measured on the actual deployment environment.
+
+No final performance claim is based only on Celeb-DF.
+
+17. What NOT to Do First
+
+Do not simply train for more epochs and assume accuracy will improve on Reels.
+
+Do not immediately replace the current network with a much larger model.
+
+Do not tune the threshold using the final test set.
+
+Do not evaluate individual frames and present that as the complete video-level system.
+
+Do not mix frames from the same video across train and test.
+
+Do not add large amounts of random data without recording its source and role.
+
+Do not report only accuracy; include AUC, F1, precision, recall, confusion matrix and deployment-oriented metrics.
+
+Do not claim that the model is robust because it performs well on Celeb-DF alone.
+
+18. Expected Research/Project Contribution
+
+If the proposed workflow is completed, the project's contribution can be framed more strongly than 'a deepfake classifier with 96.8% accuracy.' The stronger contribution is an experimentally validated real-time detection pipeline that addresses the gap between benchmark deepfake detection and deployment on transformed social-media video.
+
+A reproducible benchmark-to-deployment evaluation pipeline.
+
+Analysis of domain shift from Celeb-DF to Reel-style content.
+
+Quantitative investigation of compression, resizing, blur and face-crop quality.
+
+A temporal video-level decision mechanism rather than isolated frame classification.
+
+Confidence/insufficient-evidence handling for uncertain real-time cases.
+
+A measured trade-off between detection quality and real-time performance.
+
+19. Alignment With the Interim/Final Report Structure
+
+The supplied NMIMS interim-report template requires Introduction, Literature Survey, Methodology and Implementation, Results and Analysis, Advantages/Limitations/Applications, Conclusion and Future Scope, with citations and a numbered reference list. Every chapter is expected to have an introductory paragraph and summary lines, and the conclusion is to appear only at the end of the report. The implementation plan above maps directly into that structure.
+
+The template itself does not provide the project's actual model architecture, hardware specification, software stack, implementation screenshots, or verified reference list. Those items should be filled from the real project rather than invented.
+
+20. Final Recommended Work Order
+
+Freeze and reproduce the current baseline.
+
+Audit dataset splitting and metric calculation.
+
+Run the exact deployment pipeline offline on representative videos.
+
+Audit face detection, crop quality and frame validity.
+
+Build the clean-vs-Reel-degradation benchmark.
+
+Add face-quality filtering and stable face association.
+
+Add temporal aggregation and video-level decisions.
+
+Train with realistic deployment augmentations.
+
+Calibrate confidence and choose the operating threshold.
+
+Evaluate on a held-out real-Reel set.
+
+Measure real-time latency/FPS and optimize.
+
+Only then evaluate alternative architectures if the evidence shows they are necessary.
+
+Document all experiments and use the final evidence in Chapter 4 of the academic report.
+
+21. Final Engineering Conclusion
+
+The central issue identified from the current project is not simply 'the model has low accuracy.' The stronger diagnosis is that the model has demonstrated high performance in a benchmark environment but has not yet demonstrated robustness to the distribution, preprocessing and temporal conditions of real social-media Reels.
+
+Therefore, the improvement should begin with pipeline and evaluation diagnosis rather than an immediate architecture replacement. The highest-value improvements are expected to come from verified data splitting, deployment-equivalent preprocessing, face-crop quality control, Reel-style robustness augmentation, and temporal aggregation. Architecture changes should follow only if controlled experiments show that the current model remains the limiting component.
+
+The final system should be judged by reproducible video-level performance on unseen, realistically transformed content, together with acceptable real-time latency. This approach gives the project both a better engineering solution and a stronger academic Results and Analysis story.
+
+Appendix A — Minimum Deliverables
+
+Baseline model and frozen configuration.
+
+Dataset split audit report.
+
+Per-frame diagnostic CSV/log.
+
+Clean versus degraded robustness results.
+
+Face-crop quality examples.
+
+Temporal aggregation comparison.
+
+Training configuration for the improved model.
+
+Confusion matrix and ROC/PR curves.
+
+Calibration/threshold analysis.
+
+Held-out real-Reel evaluation results.
+
+Real-time FPS/latency measurements.
+
+Final experiment comparison table.
+
+Updated block diagram and flowchart for the academic report.
+
+
+--- Table 0 ---
+Priority | Likely issue | Why it matters | Action
+1 | Domain shift | Celeb-DF and real Reels have different compression, resolution, content, cameras, faces and manipulation pipelines. | Measure cross-domain performance and add realistic training augmentation.
+2 | Face detection/crop quality | The classifier can fail when the input crop is too small, misaligned, blurred or contains background. | Audit every crop and add quality filtering/tracking.
+3 | Frame-level decision logic | One bad frame can cause a wrong prediction; predictions may oscillate over time. | Aggregate evidence across multiple valid frames.
+4 | Social-media transformations | Resizing, compression, blur, sharpening and filtering can remove forensic cues. | Create Reel-like degraded validation/training data.
+5 | Unseen manipulation methods | The model may learn cues specific to Celeb-DF manipulation methods. | Use cross-dataset and manipulation-disjoint testing.
+6 | Data leakage / split weakness | Frame-level splitting can put near-identical frames from one video in train and test. | Verify video-level and preferably identity-disjoint splits.
+7 | Model capacity/architecture | Possible, but should not be the first assumption without diagnostic evidence. | Change architecture only after the above audits.
+
+
+--- Table 1 ---
+Metric | Current situation | Improvement goal
+Celeb-DF accuracy | ≈96.8% reported | Maintain strong performance without leakage.
+Celeb-DF AUC | ≈96.8% reported | Recalculate using a verified evaluation pipeline.
+Real-Reel accuracy/AUC | Unreliable / not yet established | Establish a fixed real-world test set and improve substantially.
+Video-level stability | Not yet sufficiently characterized | Reduce prediction oscillation using temporal evidence.
+Face validity rate | Not yet characterized | Log and improve the percentage of usable face frames.
+Calibration | Not yet characterized | Make confidence scores meaningful before selecting a threshold.
+Latency/FPS | Deployment target is real time | Measure end-to-end FPS and optimize only after accuracy is stable.
+
+
+--- Table 2 ---
+Set | Purpose
+Celeb-DF clean test | Verify benchmark reproduction.
+Celeb-DF degraded test | Measure sensitivity to compression, blur and resizing.
+Unseen real videos | Measure false-positive behavior.
+Known fake videos outside the training distribution | Measure generalization to unseen manipulation conditions.
+Real Reel-style videos | Primary deployment-oriented evaluation.
+Manipulation-disjoint test, if possible | Test whether the model learned general artifacts rather than dataset-specific signatures.
+
+
+--- Table 3 ---
+Variant | Transformation
+V0 | Original test video/frame.
+V1 | Downscale to lower resolution, then resize back.
+V2 | Lossy compression at lower quality.
+V3 | Mild motion blur.
+V4 | Resize + compression.
+V5 | Resize + compression + blur.
+V6 | Resize + compression + additional realistic social-media processing, where reproducible.
+
+
+--- Table 4 ---
+Experiment | Purpose
+Current model + improved pipeline | Primary control.
+Current model + realistic augmentation | Test domain robustness.
+Current model + temporal aggregation | Test video-level stability.
+Alternative lightweight backbone | Test whether capacity/features are limiting.
+Temporal model, if compute allows | Test whether motion/temporal cues improve generalization.
+
+
+--- Table 5 ---
+Module | Responsibility
+Frame sampler | Controls temporal coverage and computational load.
+Face detector | Finds candidate faces.
+Tracker/association | Keeps the target face stable across frames.
+Quality filter | Rejects unreliable evidence.
+Classifier | Produces a per-frame deepfake score.
+Temporal aggregator | Converts many frame scores into video-level evidence.
+Calibration/decision | Maps evidence to an interpretable final result.
+Monitoring logger | Records diagnostics for debugging and evaluation.
+
+
+--- Table 6 ---
+Exp. ID | Change | Train Data | Test Set | Accuracy | AUC | F1 | FPR | FNR | FPS | Conclusion
+E0 | Frozen baseline | Current | Celeb-DF test | — | — | — | — | — | — | Reproduce first
+E1 | Split audit | Current | Verified split | — | — | — | — | — | — | Validate evaluation
+E2 | Crop/quality audit | Current | Real + benchmark | — | — | — | — | — | — | Identify input failures
+E3 | Degradation test | Current | V0–V6 | — | — | — | — | — | — | Locate robustness weakness
+E4 | Temporal aggregation | Current | Video test | — | — | — | — | — | — | Improve stability
+E5 | Realistic augmentation | Augmented | Fixed test | — | — | — | — | — | — | Test domain adaptation
+E6 | Calibration/threshold | Best model | Validation | — | — | — | — | — | — | Select operating point
+E7 | Final real-Reel test | Best model | Held-out Reels | — | — | — | — | — | — | Deployment evidence
+
+
+--- Table 7 ---
+Report chapter | Where this improvement plan contributes
+Chapter 1 – Introduction | Deployment problem, motivation, problem statement and salient contribution.
+Chapter 2 – Literature Survey | Research on deepfake detection, domain shift, temporal detection, robustness and real-time systems; minimum reference requirement must be satisfied separately.
+Chapter 3 – Methodology and Implementation | Improved pipeline, block diagram, flowchart, preprocessing, model, temporal aggregation and deployment implementation.
+Chapter 4 – Results and Analysis | Baseline audit, degradation tests, ablations, cross-domain results, real-Reel results, calibration and latency.
+Chapter 5 – Advantages, Limitations and Applications | Real-time benefits, deployment constraints, uncertainty, computational limits and social-media applications.
+Chapter 6 – Conclusion and Future Scope | Final conclusions supported by Chapter 4 and future improvements such as broader datasets and stronger temporal models.
+

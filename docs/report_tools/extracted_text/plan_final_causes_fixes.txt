@@ -1,0 +1,421 @@
+TrueFrame-X
+Final Causes, Fixes and Antigravity Implementation Plan
+Based on the published implementation paper, the app screenshots and the project discussion (3-day demo window)
+1. Executive Summary
+Having read the implementation paper, the main finding is this: TrueFrame-X is a face-swap deepfake detector evaluated on Celeb-DF, but in the app it is being asked a different question: "is this face AI-generated or human?", on gallery images and on screen-captured reels. Those are different tasks, and the live path (screen capture, JPEG, rescaling) also damages the exact cues two of your three branches rely on.
+The five most important causes
+Task mismatch. The spatial and frequency branches are trained only on Celeb-DF v2 (face-swap videos, about 59 celebrities). Fully generated faces (GAN or diffusion) and AI reels have no swap seam. The paper itself lists diffusion content as a limitation.
+Compression conflict. The paper says frequency-domain methods are extremely sensitive to JPEG and H.264, yet the live app sends JPEG (quality 85) screen captures, the gallery picker appears to resize and recompress images (the file name scaled_45696.jpg), and the frequency branch was trained with only flip and jitter augmentation.
+Training data too narrow. Real class is celebrity interview faces. Children, filtered faces, non-celebrity people and AI faces are all out of distribution.
+Fusion and threshold. Fixed weights (0.5 / 0.3 / 0.2) and threshold 0.50 were tuned on Celeb-DF. Algorithm 1 has no handling for a missing audio stream, and there is no Uncertain state or calibration.
+Per-frame decisions and a misleading UI. One frame every 3 seconds, no per-reel aggregation, no-face frames appear to be counted as real, and the Grad-CAM overlay looks mis-registered in your screenshot.
+Final strategy: keep the published system as v1 (do not change the paper's numbers). Build v1.1 in 3 days: fix the pipeline mismatches, add an AI-generated-face branch (frozen CLIP features plus a small classifier), refit fusion and the threshold on data that matches the app (screen-captured, compressed), add per-reel aggregation with an Uncertain state, and present results as an "extended in-the-wild evaluation".
+Expectation: you can make the app clearly better and its behaviour honest and explainable. You cannot make a model trained on one dataset detect every generator. Success is measured on your own labelled test sets, not on a single headline number.
+2. What the Paper and the App Actually Do
+Corrections and facts taken directly from your paper and screenshots (they change some of my earlier assumptions):
+The reported 96.8% is AUC, not accuracy; Table IV gives accuracy 94.3%, FAR 4.1%, EER 5.9%.
+The three modalities are spatial (EfficientNet-B4), frequency (2D-FFT CNN) and audio (Mel-spectrogram CNN), fused as a weighted average with threshold 0.50.
+The client is Flutter with MediaProjection; frames are captured every 3 s by default, JPEG quality 85, base64, sent to a FastAPI backend.
+The paper's 38.4 ms is for the INT8 TFLite spatial model on-device, but the live flow sends frames to the server; your Scanner screenshot shows 420 ms latency, so the server path is what you are actually running.
+Arithmetic check on your Scanner screenshot: with the paper's weights, spatial 5% and frequency 14% give (0.5 x 0.05 + 0.3 x 0.14) = about 6.7% before audio. The displayed 8.4% means the audio term is small, so for a still image the fused score is essentially spatial plus frequency, with a no-audio input still counting as a low score. That dilutes any fake evidence.
+3. Root Causes and Fixes
+Priority: P1 = fix in the 3 days, P2 = fix if time allows, P3 = future work. Evidence is from the paper (Section and Table numbers) and your screenshots.
+3.1 Detail for Each Cause
+R1. Task mismatch: face-swap detector used as an AI-vs-human detector
+Priority: P1     Category: Scope
+Evidence
+Spatial branch fine-tuned on Celeb-DF v2 (Sec. III-C); limitation VI-B-1 admits diffusion content drops accuracy; screenshots 1 and 2 test generated faces and an AI reel; UI says "AI Manipulation Probability" and "100% Synthetic".
+Why it hurts
+Celeb-DF fakes are produced by swapping a face onto a video, which leaves blending and temporal seams. A fully generated face or an AI-made reel has no such seam, so the model has nothing to detect and tends to answer "authentic". The frequency branch is described as targeting GAN upsampling, but it is trained on Celeb-DF, not on GAN or diffusion images.
+How to confirm
+Run 50 real faces, 50 GAN faces and 50 diffusion faces through the scanner and compute per-source detection rate for each branch.
+Fix
+Add a fourth "generated" branch: frozen CLIP image encoder plus logistic regression trained on real versus AI-generated faces with compression augmentation (Appendix A, snippet 4).
+Split the output into face-swap risk, AI-generated risk and an overall synthetic risk; rename UI labels honestly.
+R2. Frequency branch fed JPEG-compressed and rescaled input
+Priority: P1     Category: Pipeline
+Evidence
+Related work (Sec. II-B) says frequency methods are extremely sensitive to JPEG and H.264; Sec. III-I sends JPEG q85; Table III shows frequency augmentation is only flip and jitter; Table IV frequency AUC is the weakest (88.3).
+Why it hurts
+Compression and resizing rewrite the high-frequency spectrum the branch reads. A branch trained on one compression state outputs unreliable scores on another, in either direction.
+How to confirm
+Compression sweep on the frequency branch alone: original, JPEG 95/85/75/60, downscale-upscale 0.5. Plot AUC versus quality.
+Fix
+Send lossless frames (PNG or raw binary) from the app instead of JPEG q85 (Appendix A, snippet 2).
+Fine-tune the FFT-CNN with random JPEG, resize and blur augmentation; keep v1 weights saved.
+Down-weight or skip the frequency branch when the input is small or its sweep score is unstable (use quality flags in fusion).
+R3. Training data too narrow for faces seen in the app
+Priority: P1     Category: Data
+Evidence
+Celeb-DF v2 only (Table II); real class is celebrity interview video; spatial augmentation only MixUp and CutOut; screenshot 2 shows a toddler's face.
+Why it hurts
+The model has seen few non-celebrity, child, filtered or generated faces. Anything unlike Celeb-DF gets unpredictable scores, causing both false accepts and false alarms.
+How to confirm
+Error buckets on your test sets by subject type (adult, child, filtered, generated) and by source.
+Fix
+Fine-tune heads with real-face hard negatives (non-celebrity, children, filtered, screen-captured reel faces) and generated faces; keep the backbone frozen to stay fast and safe.
+Add compression, blur and colour augmentation to spatial training.
+R4. Live capture path differs from the training path
+Priority: P1     Category: Pipeline
+Evidence
+Sec. III-I: whole-screen MediaProjection capture, JPEG q85, base64, default 3 s interval; Sec. VI-B-3: MTCNN finds only the primary face; screenshot 2 shows app UI (like, comment, share buttons) inside the captured frame.
+Why it hurts
+Training used aligned face crops from video; the app sends the whole screen with UI overlays, scaling and a second compression. Small or off-centre faces are missed or mis-cropped.
+How to confirm
+Parity test: take one video frame, run it through the training preprocessing and through the full app path (capture, JPEG, base64, backend decode, MTCNN, align, resize); compare crops and logits.
+Fix
+Capture at native resolution, send lossless, run face detection on the full frame, and drop frames with no valid face.
+Log and view 50 live crops; fix any difference in padding (15%), alignment, resize and normalization.
+R5. Gallery picker rescales and recompresses images
+Priority: P1     Category: Pipeline
+Evidence
+Screenshot 1 file name scaled_45696.jpg; this prefix is typical of Flutter's image_picker when maxWidth, maxHeight or imageQuality is set.
+Why it hurts
+The image is altered before it reaches the model, which damages frequency cues and fine texture. A phone photo may also carry EXIF rotation or a colour profile that is ignored.
+How to confirm
+Open the picker code and check its parameters; compare the picked file with the original (size, dimensions, hash).
+Fix
+Call the picker without resize or quality arguments and read the original bytes (Appendix A, snippet 1).
+On the server, apply EXIF transpose and convert to RGB (snippet 3).
+R6. Fusion cannot handle a missing modality and uses Celeb-DF-tuned weights
+Priority: P1     Category: Fusion
+Evidence
+Eq. 2 and Algorithm 1 always combine all three scores; weights 0.5 / 0.3 / 0.2 chosen by grid search on a Celeb-DF validation set; stills and frame-only live capture have no audio; arithmetic check in Section 2.
+Why it hurts
+An absent or silent audio stream still contributes a low "real" score, pulling the result toward authentic. Fixed weights assume the branches fail the way they do on Celeb-DF.
+How to confirm
+Compare fused output with and without the audio term on stills; compare fused versus best single branch on your validation sets.
+Fix
+Drop unavailable branches and renormalize the weights (Appendix A, snippet 5); return which modalities were used.
+Refit fusion as logistic regression on calibrated branch scores plus availability and quality flags, using validation data that matches the app (screen-captured, compressed).
+R7. Fixed 0.50 threshold, no calibration, no Uncertain state
+Priority: P1     Category: Calibration
+Evidence
+Sec. III-D: tau = 0.50; app shows "50% Threshold" and a "75% Sens" setting; reels are overwhelmingly real.
+Why it hurts
+Scores shift under domain change, so 0.50 is arbitrary. Because most reels are real, even a few percent false positives make most alerts wrong.
+How to confirm
+Score histograms per source; reliability diagram; precision at an assumed prevalence of 2-5% fake.
+Fix
+Temperature-scale each branch on validation data, then set the threshold for about 1% false-positive rate on real data (snippet 6).
+Add an Uncertain band and a minimum evidence rule; make the "sensitivity" setting move this threshold in a documented way.
+R8. Single-frame decisions with no per-reel aggregation
+Priority: P1     Category: Pipeline
+Evidence
+Sec. III-I: one capture every 3 s, each frame scored on its own; evaluation (Sec. IV-C) used majority vote, but the live app does not.
+Why it hurts
+The offline numbers were video-level; the app produces frame-level, noisy verdicts and cannot tell where one reel ends and the next begins.
+How to confirm
+Plot per-frame scores for one real and one AI reel; check how often the verdict flips.
+Fix
+Per-reel session: sample about 1 frame per second for the first 6 s, EMA or mean logit, minimum number of valid faces, then decide.
+Reuse the scroll-detection design from the companion feature plan after the demo; for the 3-day demo a simple new-session trigger is enough.
+R9. Alignment, padding and single-face limits
+Priority: P2     Category: Pipeline
+Evidence
+Sec. III-B: 15% padding, affine alignment to a frontal pose, resize to 380; limitation VI-B-3 (primary face only); Grad-CAM hot spots near the crop edge in screenshot 2.
+Why it hurts
+Affine warps can leave border artifacts, and the model can use them as a shortcut. MTCNN can also miss children, profile or small faces.
+How to confirm
+View 50 aligned crops, including borders; count detection failures by face size and pose.
+Fix
+Use reflect padding or a tighter crop to avoid border artifacts; confirm training and inference use the same code.
+Add minimum face size and a fallback detector; analyse the largest face and report face count.
+R10. Grad-CAM overlay is mis-registered or misleading
+Priority: P1     Category: Explainability
+Evidence
+Eq. 3-4 and Algorithm 1 compute Grad-CAM for class = fake on the aligned crop; screenshot 2 shows heat at the edge of the box and the label "20% natural coherence" without a defined meaning; overlay is shown regardless of verdict.
+Why it hurts
+If the heatmap computed on the aligned crop is drawn on the original frame without inverting the alignment, it lands in the wrong place. Showing fake-class evidence for an authentic verdict confuses viewers.
+How to confirm
+Draw the aligned crop and its heatmap side by side with the overlay on the original frame; check that a known point (an eye) maps to the same location.
+Fix
+Invert the alignment transform when overlaying; hide the map for authentic results or label it "regions that most influenced the fake score".
+Define or remove the "natural coherence" label; make the "XAI metrics" in the Scanner real branch outputs, named as such (for example Spatial score, Frequency score).
+R11. No-face and non-video frames counted as results
+Priority: P1     Category: Pipeline
+Evidence
+Dashboard timeline slides smoothly to about 0% with 500 analyzed and 4.6% threat rate (screenshot 3); Algorithm 1 has a NO-FACE verdict.
+Why it hurts
+If frames with no face (app screens, thumbnails) are logged as low scores, the statistics and chart show "real" for content that was never analysed.
+How to confirm
+Check the database: how many records have no face; how the chart is computed (smoothing, averaging).
+Fix
+Store NO_FACE as its own status and exclude it from the threat rate and timeline; show the count separately.
+Check that the timeline does not apply smoothing that drifts toward zero.
+R12. Server and on-device models may differ
+Priority: P2     Category: Pipeline
+Evidence
+Table VII: spatial INT8 AUC 93.4 versus FP32 95.1; abstract says the full pipeline is INT8, Table VII covers the spatial branch only; screenshot latency 420 ms.
+Why it hurts
+Quantization changes scores, so thresholds from one model do not transfer to the other; the frequency and audio branches may not be quantized.
+How to confirm
+Find which model the app calls; compare FP32 and INT8 logits on a fixed test set.
+Fix
+For the demo use one model path consistently (server FP32); recalibrate if you switch to INT8; document which one you demonstrate.
+R13. No in-the-wild labelled test set; possible identity overlap
+Priority: P1     Category: Evaluation
+Evidence
+Evaluation uses Celeb-DF and FakeAVCeleb only; a video-level split is stated, but Celeb-DF has few identities, so the same people can appear in train and test.
+Why it hurts
+Without labelled app-like data you cannot measure progress, and identity overlap can inflate in-dataset numbers.
+How to confirm
+Check whether train and test share celebrity IDs; list what data the audio branch was trained on.
+Fix
+Build the labelled test sets in Section 6 (real faces, GAN faces, diffusion faces, real reels, creator-labelled AI reels, a few face-swap clips) and lock the test split.
+Optionally re-check the Celeb-DF test with an identity-disjoint split as an extra row, leaving the paper's numbers as they are.
+R14. Audio branch domain shift (if audio is used live)
+Priority: P2     Category: Model
+Evidence
+Audio branch uses Mel-spectrograms; limitation VI-B-2 reports AUC 76.3% under heavy compression; reels carry music and effects.
+Why it hurts
+Trained on speech datasets; music, noise or no speech produces meaningless scores.
+How to confirm
+Evaluate the audio branch alone on reels with and without speech.
+Fix
+Use audio only when speech is detected (voice-activity detection) and it was actually captured; otherwise drop it from fusion (R6).
+Otherwise present the live demo as visual-only and say so.
+R15. Implementation checks
+Priority: P1     Category: Bugs
+Evidence
+Flutter to base64 to FastAPI to PyTorch has many places for silent differences.
+Why it hurts
+EXIF rotation, RGBA versus RGB, BGR versus RGB, normalization constants, fake-class index, softmax versus sigmoid, eval mode, wrong checkpoint.
+How to confirm
+Appendix B checklist and the parity test.
+Fix
+Fix and add unit tests; return a preprocess_version and model checkpoint hash in every API response.
+R16. Other generators and attack types
+Priority: P3     Category: Scope
+Evidence
+Lip-sync, avatars, full video generation and voice clones are not covered by the training data.
+Why it hurts
+Each generator leaves different traces; one dataset cannot cover them all.
+How to confirm
+Test a few clips of each type when available.
+Fix
+State as a limitation and future work (multi-generator training, continual learning, audio-visual sync).
+4. Points in the Paper Evaluators May Raise
+The paper is published, so do not alter it. These are the points a careful external evaluator could ask about; prepare short, honest answers.
+5. Final v1.1 Design
+Output wording: "Likely authentic", "Not sure", "Likely synthetic (AI-generated)" or "Likely face-swapped" with confidence; never a certain claim about a person.
+6. Final 3-Day Plan
+About 10 working hours per day. Build three data groups from the start and never mix them: train (for heads and probes), validation (calibration, fusion, threshold) and a locked test touched once on Day 3.
+Test and Training Sets to Assemble
+Evaluate each image in four forms: original, JPEG 75, downscale-upscale 0.5, and a screen-capture version (captured through the app). Use subject-level or source-level splits so the same person or generator seed is not in both train and test.
+Day 1: Diagnose and Fix the Pipeline
+Day 2: Accuracy Improvements
+Fallback rule: if fine-tuning the FFT or spatial heads does not beat the baseline on validation by early afternoon of Day 2, drop it and keep v1 weights. The pipeline fixes, the Generated branch, fusion v2 and calibration already deliver most of the gain.
+Day 3: Evaluate Once, Freeze and Demo
+Cut and Future Work
+Cut: new backbone, retraining from scratch, INT8 re-export, the scroll-trigger feature (see the companion plan), federated learning.
+Future: multi-generator training, video temporal model, audio-visual sync, on-device generated-image branch, scroll-triggered notifications.
+7. Evaluation Protocol
+Report video-level or subject-level results, bootstrap 95% confidence intervals, and the Uncertain rate. With small test sets, state the sizes and show the intervals.
+8. Executing in Antigravity
+Antigravity is Google's agent-first IDE; check its current documentation for exact feature names. Agents write code and tests; you run the Flutter app on your phone and the model on your GPU, and you review every change.
+8.1 Setup
+Repository layout (adapt to yours): app/ (Flutter), backend/ (FastAPI, PyTorch models), training/, eval/ (manifest, harness), configs/, tools/, tests/, docs/.
+Write PROJECT_CONTEXT.md (or the rules file your version supports) with: the paper's architecture, the facts from Section 2, the cause list (Section 3), the v1 / v1.1 rule (never change v1 weights or published numbers), the three data groups and the guardrails below. Point every agent session to it.
+Use planning mode for multi-file work and read the plan before approving; run at most 2-3 agents in parallel on separate folders or branches (for example backend, eval, Flutter).
+8.2 Prompt Sequence
+8.3 Guardrails
+Never overwrite v1 weights or published results; every new model gets a new file name.
+The locked test split and reel test set are never used for training, tuning or threshold choice.
+Every threshold and weight is a config value with the measurement that justified it.
+Do not collect real users' frames; use your own recordings and licensed datasets, and respect dataset terms.
+Review diffs for preprocessing, class index, calibration and threshold code yourself.
+Time-box each prompt; if it fails within the box, use the simpler option and continue.
+9. Demo Plan
+Choose demo inputs before the final test; include at least one case where the system says Uncertain or is wrong, and explain it.
+Keep a recorded backup and a replay mode; test the laptop server and phone network beforehand.
+Do not claim a named person is fake; say the model flags content as likely synthetic with a confidence.
+Appendix A: Code Snippets
+Starting points to adapt; not tested against your repository.
+Snippet 1: Flutter picker, use the original file
+// Typical setup that rescales and recompresses (produces scaled_*.jpg):
+// final x = await picker.pickImage(
+//     source: ImageSource.gallery, maxWidth: 1080, maxHeight: 1080, imageQuality: 85);
+// Use the original file instead:
+final x = await picker.pickImage(source: ImageSource.gallery);
+final bytes = await x!.readAsBytes();   // send these bytes unchanged
+Snippet 2: Send lossless frames (binary multipart instead of base64 JPEG)
+// Dart: send PNG bytes (or raw RGBA) rather than JPEG q85 base64
+final form = FormData.fromMap({
+  'frame': MultipartFile.fromBytes(pngBytes, filename: 'f.png',
+                                   contentType: MediaType('image', 'png')),
+  'session_id': sessionId,
+});
+await dio.post('/api/v1/detect', data: form);
+Snippet 3: Server-side decode with EXIF and colour handling
+import io
+from PIL import Image, ImageOps
+def load_image(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data))
+    img = ImageOps.exif_transpose(img)   # phone photos may be rotated by EXIF
+    return img.convert("RGB")            # drop alpha, unify colour mode
+Snippet 4: Generated-image branch (CLIP features + logistic regression)
+import torch, open_clip, joblib
+from sklearn.linear_model import LogisticRegression
+model, _, preprocess = open_clip.create_model_and_transforms("ViT-B-16", pretrained="openai")
+model = model.eval().cuda()
+@torch.no_grad()
+def embed(pil_images):
+    x = torch.stack([preprocess(i) for i in pil_images]).cuda()
+    f = model.encode_image(x)
+    return (f / f.norm(dim=-1, keepdim=True)).cpu().numpy()
+# X_*: embeddings of degraded training images, y: 1 = AI-generated, 0 = real
+clf = LogisticRegression(C=1.0, max_iter=2000, class_weight="balanced").fit(X_train, y_train)
+joblib.dump(clf, "generated_branch_v1.joblib")
+p_generated = clf.predict_proba(embed([img]))[:, 1]
+Snippet 5: Fusion that handles missing modalities
+W = {"spatial": 0.5, "frequency": 0.3, "audio": 0.2}   # v1 weights
+def fuse_v1(scores):
+    # scores: dict branch -> probability or None if unavailable
+    use = {k: v for k, v in scores.items() if v is not None and k in W}
+    if not use:
+        return None, []
+    wsum = sum(W[k] for k in use)
+    return sum(W[k] * v for k, v in use.items()) / wsum, list(use)
+Snippet 6: Temperature scaling and threshold at a target FPR
+import numpy as np, torch
+import torch.nn.functional as F
+from sklearn.metrics import roc_curve
+T = torch.nn.Parameter(torch.ones(1))
+opt = torch.optim.LBFGS([T], lr=0.1, max_iter=50)
+def closure():
+    opt.zero_grad()
+    loss = F.binary_cross_entropy_with_logits(val_logits / T, val_labels.float())
+    loss.backward()
+    return loss
+opt.step(closure)
+cal = torch.sigmoid(val_logits / T.detach()).numpy()
+fpr, tpr, thr = roc_curve(val_labels.numpy(), cal)      # 1 = synthetic
+i = np.searchsorted(fpr, 0.01, side="right") - 1
+print("threshold:", thr[i], "TPR at FPR<=1%:", tpr[i])
+Snippet 7: Image degradations for evaluation
+import io
+from PIL import Image
+def degrade(img, jpeg_q=None, scale=None):
+    if scale:   # downscale then upscale back
+        w, h = img.size
+        img = img.resize((int(w * scale), int(h * scale)), Image.BILINEAR).resize((w, h), Image.BILINEAR)
+    if jpeg_q:
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=jpeg_q)
+        buf.seek(0)
+        img = Image.open(buf).convert("RGB")
+    return img
+forms = {"original": {}, "jpeg75": {"jpeg_q": 75}, "downup50": {"scale": 0.5}}
+Appendix B: Bug Checklist
+Appendix C: Data Sources to Consider
+Verify licences and access terms before use; some datasets restrict commercial or redistribution use.
+Item | Paper / training | Live app / use
+Data | Celeb-DF v2 (face-swap), FakeAVCeleb and ASVspoof for audio | AI-generated faces, gallery photos, screen-captured reels
+Input quality | Face crops from video frames, aligned, 380x380 | Whole-screen JPEG q85 captures; picker may rescale and recompress
+Augmentation | Spatial: MixUp, CutOut. Frequency: flip, jitter. Audio: SpecAugment | No compression, resize or blur augmentation anywhere
+Decision | Weighted average, tau = 0.50, video-level majority vote in evaluation | Single frame every 3 s, per-frame verdict, no Uncertain state
+Audio | Mel-CNN branch | Stills have no audio; live monitor appears frame-only (check)
+Explanation | Grad-CAM on spatial branch for class = fake | Overlay shown even for an authentic verdict; registration looks off
+Latency | 38.4 ms on-device INT8 | 420 ms through the server path
+ID | Cause | Priority | Category | Primary fix
+R1 | Task mismatch: face-swap detector used as an AI-vs-human detector | P1 | Scope | Add a fourth "generated" branch: frozen CLIP image encoder plus logistic regression trained on real versus AI-generated faces with compression augmentation (Appendix A, snippet 4).
+R2 | Frequency branch fed JPEG-compressed and rescaled input | P1 | Pipeline | Send lossless frames (PNG or raw binary) from the app instead of JPEG q85 (Appendix A, snippet 2).
+R3 | Training data too narrow for faces seen in the app | P1 | Data | Fine-tune heads with real-face hard negatives (non-celebrity, children, filtered, screen-captured reel faces) and generated faces; keep the backbone frozen to stay fast and safe.
+R4 | Live capture path differs from the training path | P1 | Pipeline | Capture at native resolution, send lossless, run face detection on the full frame, and drop frames with no valid face.
+R5 | Gallery picker rescales and recompresses images | P1 | Pipeline | Call the picker without resize or quality arguments and read the original bytes (Appendix A, snippet 1).
+R6 | Fusion cannot handle a missing modality and uses Celeb-DF-tuned weights | P1 | Fusion | Drop unavailable branches and renormalize the weights (Appendix A, snippet 5); return which modalities were used.
+R7 | Fixed 0.50 threshold, no calibration, no Uncertain state | P1 | Calibration | Temperature-scale each branch on validation data, then set the threshold for about 1% false-positive rate on real data (snippet 6).
+R8 | Single-frame decisions with no per-reel aggregation | P1 | Pipeline | Per-reel session: sample about 1 frame per second for the first 6 s, EMA or mean logit, minimum number of valid faces, then decide.
+R9 | Alignment, padding and single-face limits | P2 | Pipeline | Use reflect padding or a tighter crop to avoid border artifacts; confirm training and inference use the same code.
+R10 | Grad-CAM overlay is mis-registered or misleading | P1 | Explainability | Invert the alignment transform when overlaying; hide the map for authentic results or label it "regions that most influenced the fake score".
+R11 | No-face and non-video frames counted as results | P1 | Pipeline | Store NO_FACE as its own status and exclude it from the threat rate and timeline; show the count separately.
+R12 | Server and on-device models may differ | P2 | Pipeline | For the demo use one model path consistently (server FP32); recalibrate if you switch to INT8; document which one you demonstrate.
+R13 | No in-the-wild labelled test set; possible identity overlap | P1 | Evaluation | Build the labelled test sets in Section 6 (real faces, GAN faces, diffusion faces, real reels, creator-labelled AI reels, a few face-swap clips) and lock the test split.
+R14 | Audio branch domain shift (if audio is used live) | P2 | Model | Use audio only when speech is detected (voice-activity detection) and it was actually captured; otherwise drop it from fusion (R6).
+R15 | Implementation checks | P1 | Bugs | Fix and add unit tests; return a preprocess_version and model checkpoint hash in every API response.
+R16 | Other generators and attack types | P3 | Scope | State as a limitation and future work (multi-generator training, continual learning, audio-visual sync).
+Likely question | Prepare this answer
+Is 96.8% accuracy or AUC? | It is the video-level AUC on Celeb-DF v2; the accuracy in Table IV is 94.3%. Always quote them correctly.
+Which dataset trained which branch? | State exactly: spatial and frequency on Celeb-DF v2; audio on FakeAVCeleb / ASVspoof (confirm from your training code). Tables II and VI could be read as mixing training and cross-dataset testing, so be ready to explain.
+Is inference on-device or on the server? | The paper reports 38.4 ms for the INT8 TFLite spatial model; the demo path sends frames to FastAPI (about 400 ms measured). Say which one you are demonstrating.
+Class ratio of 1 : 3.9 | Celeb-DF v2 has about 590 real and 5,639 fake videos (about 1 : 9.6). Be ready to say whether the stated ratio refers to a subset or to frames.
+How was the Grad-CAM statistic (78.5% perioral) obtained? | Explain the manual or automatic annotation procedure and the 200-sample set.
+How does it perform on AI-generated faces and reels? | Use your extended evaluation: the limitation was documented in the paper (diffusion) and v1.1 adds a generated-content branch and calibration.
+Why do results differ from the paper? | The paper evaluates on Celeb-DF; the app meets compressed, screen-captured and generated content. You measured the gap and reduced it.
+# | Stage | Design
+1 | Input | Gallery: original bytes, EXIF transpose, RGB. Live: lossless native-resolution frames; face detection on the full frame; NO_FACE if nothing valid.
+2 | Face pipeline | MTCNN with the same 15% padding and alignment as training (shared code); reflect padding; largest face; minimum face size; quality flags (blur, size).
+3 | Branches | Spatial EfficientNet-B4 (v1 or fine-tuned heads), Frequency FFT-CNN (fine-tuned with compression augmentation), Audio Mel-CNN (only with detected speech), new Generated branch (CLIP features + logistic regression).
+4 | Calibration | Temperature scaling per branch on validation data matching the app.
+5 | Fusion v2 | Logistic regression on calibrated logits plus availability and quality flags; fallback to v1 weights through a config flag.
+6 | Aggregation | Per-reel session: about 1 fps for 6 s, EMA, minimum valid faces; images are single-shot.
+7 | Decision | Threshold at about 1% FPR on real data; Real / Uncertain / Synthetic; show face-swap risk and AI-generated risk separately.
+8 | Explanation | Grad-CAM on the spatial branch, inverse-aligned onto the original image, shown for flagged results or labelled correctly; per-branch scores with honest names.
+9 | Logging and dashboard | Statuses: analysed, no-face, error; exclude no-face from threat rate; store branch scores and preprocess version.
+Group | Size to aim for | Sources and notes
+Real faces | 100+ images, 60+ reel captures | Your own consented photos, openly licensed face datasets, real reels captured through the app; include adults, children, filtered faces.
+GAN-generated faces | 100+ | Public StyleGAN face datasets (check licences).
+Diffusion-generated faces | 50+ | Generate with a local Stable Diffusion model or use an openly licensed set.
+AI reels | 30+ captured through the app | Creator-labelled reels (for example with an AI disclosure label or hashtag); labels are imperfect, so note provenance.
+Face-swap clips | 20+ | A few Celeb-DF test clips for sanity and to show v1.1 does not lose its home ability.
+Time | Task | Done when
+0-1 h | Repo setup, PROJECT_CONTEXT.md, freeze v1 (weights hashed, git tag v1); add a debug response with per-branch scores. | v1 reproducible and untouched.
+1-2.5 h | Audit and parity: training versus backend versus Flutter path (R4, R5, R15). Remove picker resize/quality; send lossless frames; EXIF transpose. | Same frame gives matching crops and logits.
+2.5-5 h | Assemble the datasets above; record reels through the app; write the manifest CSV. | Validation and locked test separated.
+5-7 h | Baseline evaluation per branch, per source, per image form; confusion matrices; error direction (R1, R2, R3). | Baseline table and top failure buckets.
+7-10 h | Fix fusion for missing modalities (R6), NO_FACE handling and dashboard stats (R11); start CLIP embedding extraction. | Backend returns modalities used; stats exclude no-face.
+Time | Task | Done when
+0-2 h | Train the Generated branch (CLIP features + logistic regression) with JPEG, resize and blur augmentation; evaluate on validation. | Clear gain on GAN and diffusion faces.
+2-4 h | Fine-tune the FFT-CNN with compression augmentation; optional spatial-head fine-tune with hard negatives (backbone frozen). | Better or equal on validation; otherwise discard.
+4-6 h | Per-branch temperature scaling, fusion v2, threshold at about 1% FPR, Uncertain band; integrate into FastAPI. | Config JSON saved; v1 fallback flag works.
+6-8 h | Per-reel aggregation in the monitor (1 fps for 6 s, EMA), session IDs, no-face state; update result screen labels. | Result per reel without stale results.
+8-10 h | Fix Grad-CAM registration and labels (R10); rerun validation; freeze config. | Config frozen at the end of Day 2.
+Time | Task | Done when
+0-1.5 h | Run the locked test set once (v1 versus v1.1, per branch and fused, per source and image form) with confidence intervals. | Final results tables saved.
+1.5-2.5 h | Code freeze; tag release; no changes afterwards. | Tag and config hash recorded.
+2.5-5 h | Slides: problem finding, before-versus-after table, per-branch contribution, Grad-CAM examples, limitations. | 5-7 slides.
+5-8 h | Choose 6 demo inputs beforehand (real face, GAN face, diffusion face, real reel, AI reel, hard case); record a backup video; rehearse twice. | Demo runs twice without edits.
+8-10 h | Final checks: laptop server running, phone on the same Wi-Fi or hotspot, APK installed, permissions granted, backup files copied. | Checklist ticked.
+Level | What | Metrics
+Published v1 | Paper numbers, unchanged | Quote exactly: AUC 96.8%, accuracy 94.3%
+Extended: per source | Real, GAN, diffusion, real reels, AI reels, face-swap | Detection rate and false-alarm rate per source
+Extended: per image form | Original, JPEG 75, down-up 0.5, screen capture | AUC and TPR at fixed FPR; shows the compression effect
+Per branch and fused | Spatial, frequency, audio, generated, fusion v1 versus v2 | AUC, balanced accuracy, TPR at 1% and 5% FPR, ECE
+System | Live app end to end | Latency per stage, time to result, no-face rate, stale results (zero)
+Prompt | Text to paste
+A1 Audit and parity (Day 1) | Read the repo (Flutter app, FastAPI backend, training code). Do not change model weights. Compare preprocessing across training, backend and the Flutter paths: MTCNN settings, 15% padding, alignment, 380x380 resize, normalization, colour order, EXIF handling, the JPEG q85 base64 live path, and the image_picker parameters in the Scanner. Write a parity test that runs one frame through both the training and live paths and reports crop and logit differences. Report findings before proposing fixes.
+A2 API and fusion fix (Day 1) | Change POST /api/v1/detect so it returns per-branch scores (spatial, frequency, audio, generated if present), modalities_used, face_count, quality flags, preprocess_version, model hash and latency. Implement fusion that drops unavailable branches and renormalizes weights. A frame with no face must return NO_FACE and must not be stored as a score or counted in /history/stats. Keep old response fields for compatibility and add unit tests.
+A3 Capture and picker fix (Day 1) | In the Flutter app remove maxWidth, maxHeight and imageQuality from the Scanner picker and read the original bytes. For Live Monitor send lossless frames (PNG or binary multipart) at native resolution instead of JPEG q85; make format and interval configurable. On the server apply EXIF transpose and convert to RGB. Measure the latency impact.
+A4 Evaluation harness (Day 1) | Create eval/ that reads a manifest CSV (path, label, source in {real_face, gan, diffusion, faceswap, reel_real, reel_ai}, subject_id, split). Evaluate each image in four forms (original, JPEG 75, downscale-upscale 0.5, screen-capture version) and report AUC, balanced accuracy, TPR at 1% and 5% FPR, ECE and confusion matrices per branch, per fusion version, per source and per form, with bootstrap confidence intervals. The test split may only be read with an explicit --final flag.
+A5 Generated branch (Day 2) | Add a branch trained on real versus AI-generated faces: frozen open_clip ViT-B/16 image embeddings plus logistic regression, trained with JPEG, resize and blur augmentation. Cache embeddings to disk, save the classifier as a file, expose it as the 'generated' score in FastAPI, and add tests. Do not touch existing branches.
+A6 Fine-tuning with augmentation (Day 2) | Fine-tune the FFT-CNN with random JPEG (quality 40-95), resize and blur augmentation, and optionally fine-tune the spatial classification head with the backbone frozen using real-face hard negatives and generated faces. Save checkpoints under new names; never overwrite v1. Early stop on validation and log every run with config and hash.
+A7 Calibration and fusion v2 (Day 2) | Implement per-branch temperature scaling and a logistic-regression fusion with availability and quality flags, trained on the validation split only. Choose the threshold for about 1% FPR on real validation data, add an Uncertain band, save everything in a JSON config, and add a flag to switch back to the v1 weighted average.
+A8 Monitor aggregation (Day 2) | In the Flutter Monitor implement per-reel sessions: about 1 frame per second for 6 seconds, EMA aggregation, minimum number of valid faces, session IDs that discard stale responses, and a NO_FACE state. Exclude no-face from the dashboard threat rate and fix the timeline so it cannot drift from smoothing alone.
+A9 Grad-CAM and UI (Day 2) | Map the Grad-CAM heatmap back to original image coordinates using the inverse of the alignment transform. Show it only for flagged results or label it 'regions that most influenced the fake score'. Rename the Scanner metrics to the real branch outputs, show face-swap risk and AI-generated risk separately, and add the Uncertain state. Remove or define the 'natural coherence' label.
+A10 Final run and demo mode (Day 3) | Run the locked test split once with --final for v1 and v1.1 and generate tables and charts. Add a demo mode that replays recorded clips so the app works without live capture. Create a release tag and print the config hash. Make no code changes during the evaluation run.
+# | Part | Content
+1 | Problem | Deepfakes and AI-generated faces; accuracy on a benchmark is not enough for real use.
+2 | v1 (published) | TrueFrame-X architecture and the paper's results, quoted correctly.
+3 | Finding | Extended evaluation showed a domain gap (AI-generated faces, compression, screen capture); show the numbers.
+4 | v1.1 changes | Pipeline fixes, generated-content branch, calibrated fusion, Uncertain state, correct Grad-CAM.
+5 | Live demo | Six pre-chosen inputs including one hard case; show branch scores and the Grad-CAM view.
+6 | Results | v1 versus v1.1 on the locked test set with confidence intervals.
+7 | Limitations | Unseen generators, heavy compression, filters, small test sets; future work list.
+Check | Why it matters
+Same MTCNN settings, 15% padding, alignment and 380x380 resize in training and backend | Different crops change what every branch sees.
+EXIF transpose and RGB conversion on the server | Rotated or RGBA images give wrong inputs.
+RGB versus BGR and normalization constants identical to training | Silent colour or scale shift.
+Fake-class index and sigmoid versus softmax identical to training | A flipped index inverts the verdict.
+model.eval() and torch.no_grad() in the backend | Dropout and BatchNorm behave differently in training mode.
+Correct checkpoint loaded (best, not last) and hash returned in the response | Wrong weights are hard to notice.
+Frequency branch input: same resize and FFT normalization as training | Very sensitive to resizing.
+Audio absent leads to branch dropped, not scored | A missing stream must not look like a real one.
+Heatmap uses inverse alignment before overlay | Otherwise the map lands in the wrong place.
+Calibration and threshold from validation, never from the test split | Otherwise results are optimistic.
+Need | Options
+Real faces | Your own consented photos; openly licensed face datasets; real reels captured through the app for personal evaluation.
+GAN faces | Public StyleGAN-based real-versus-fake face datasets.
+Diffusion faces | Images you generate locally with an open model, or openly licensed diffusion datasets.
+AI reels | Reels carrying a creator's AI disclosure; keep provenance notes and treat labels as imperfect.
+Face-swap | Celeb-DF test clips and FaceForensics++ samples for sanity checks.

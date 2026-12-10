@@ -1,0 +1,166 @@
+{
+  "ckpt": "face_clip_ft_l14.pt",
+  "tta": false,
+  "aggregations": {
+    "median": {
+      "thr": 0.77,
+      "ff": {
+        "videos": 346,
+        "real": 115,
+        "fake": 231,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.5281385281385281,
+        "bal_acc": 0.7640692640692641,
+        "auc": 0.9038584603801995
+      },
+      "dfdc": {
+        "videos": 210,
+        "real": 27,
+        "fake": 183,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.5846994535519126,
+        "bal_acc": 0.7923497267759563,
+        "auc": 0.9481886257842542
+      },
+      "sdf": {
+        "videos": 958,
+        "real": 429,
+        "fake": 529,
+        "real_flagged": 0.034965034965035,
+        "fakes_caught": 0.0831758034026465,
+        "bal_acc": 0.5241053842188057,
+        "auc": 0.6194825967982868,
+        "real_reel_accounts": {
+          "alphamotivation0": {
+            "real_videos": 319,
+            "real_flagged": 0.02821316614420063
+          },
+          "officialblazequotes": {
+            "real_videos": 110,
+            "real_flagged": 0.05454545454545454
+          }
+        }
+      }
+    },
+    "mean": {
+      "thr": 0.69,
+      "ff": {
+        "videos": 346,
+        "real": 115,
+        "fake": 231,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.5367965367965368,
+        "bal_acc": 0.7683982683982684,
+        "auc": 0.9129305477131564
+      },
+      "dfdc": {
+        "videos": 210,
+        "real": 27,
+        "fake": 183,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.6557377049180327,
+        "bal_acc": 0.8278688524590163,
+        "auc": 0.9546650475612224
+      },
+      "sdf": {
+        "videos": 958,
+        "real": 429,
+        "fake": 529,
+        "real_flagged": 0.030303030303030276,
+        "fakes_caught": 0.0831758034026465,
+        "bal_acc": 0.5264363865498081,
+        "auc": 0.5968996347068181,
+        "real_reel_accounts": {
+          "alphamotivation0": {
+            "real_videos": 319,
+            "real_flagged": 0.02821316614420063
+          },
+          "officialblazequotes": {
+            "real_videos": 110,
+            "real_flagged": 0.03636363636363636
+          }
+        }
+      }
+    },
+    "trim": {
+      "thr": 0.715,
+      "ff": {
+        "videos": 346,
+        "real": 115,
+        "fake": 231,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.5411255411255411,
+        "bal_acc": 0.7705627705627706,
+        "auc": 0.9090532655750048
+      },
+      "dfdc": {
+        "videos": 210,
+        "real": 27,
+        "fake": 183,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.6502732240437158,
+        "bal_acc": 0.825136612021858,
+        "auc": 0.9473790730621331
+      },
+      "sdf": {
+        "videos": 958,
+        "real": 429,
+        "fake": 529,
+        "real_flagged": 0.04195804195804198,
+        "fakes_caught": 0.0888468809073724,
+        "bal_acc": 0.5234444194746652,
+        "auc": 0.6085238013404364,
+        "real_reel_accounts": {
+          "alphamotivation0": {
+            "real_videos": 319,
+            "real_flagged": 0.03761755485893417
+          },
+          "officialblazequotes": {
+            "real_videos": 110,
+            "real_flagged": 0.05454545454545454
+          }
+        }
+      }
+    },
+    "top30": {
+      "thr": 0.925,
+      "ff": {
+        "videos": 346,
+        "real": 115,
+        "fake": 231,
+        "real_flagged": 0.008695652173912993,
+        "fakes_caught": 0.5151515151515151,
+        "bal_acc": 0.7532279314888011,
+        "auc": 0.9092038396386222
+      },
+      "dfdc": {
+        "videos": 210,
+        "real": 27,
+        "fake": 183,
+        "real_flagged": 0.0,
+        "fakes_caught": 0.6010928961748634,
+        "bal_acc": 0.8005464480874317,
+        "auc": 0.9534507184780409
+      },
+      "sdf": {
+        "videos": 958,
+        "real": 429,
+        "fake": 529,
+        "real_flagged": 0.034965034965035,
+        "fakes_caught": 0.06994328922495274,
+        "bal_acc": 0.5174891271299589,
+        "auc": 0.5492749216756778,
+        "real_reel_accounts": {
+          "alphamotivation0": {
+            "real_videos": 319,
+            "real_flagged": 0.03761755485893417
+          },
+          "officialblazequotes": {
+            "real_videos": 110,
+            "real_flagged": 0.02727272727272727
+          }
+        }
+      }
+    }
+  }
+}

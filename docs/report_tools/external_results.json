@@ -1,0 +1,89 @@
+{
+  "_note": "Final-model (v7) numbers for the external presentation. Leave a value null until it is measured; build_external_ppt.py shows 'pending' for nulls.",
+  "operating_point": {
+    "v6": {
+      "thr": 0.22,
+      "ratio": 0.6
+    },
+    "v7": {
+      "thr": 0.44,
+      "ratio": 0.6
+    }
+  },
+  "reel_level": {
+    "chan test": {
+      "v6": [
+        78,
+        78,
+        120,
+        120
+      ],
+      "v7": [
+        70,
+        87,
+        120,
+        120
+      ]
+    },
+    "own test (indicative)": {
+      "v6": [
+        67,
+        60,
+        3,
+        10
+      ],
+      "v7": [
+        100,
+        60,
+        3,
+        10
+      ]
+    },
+    "Celeb-DF test": {
+      "v6": [
+        98,
+        72,
+        120,
+        120
+      ],
+      "v7": [
+        92,
+        92,
+        120,
+        120
+      ]
+    },
+    "FF++ test": {
+      "v6": [
+        82,
+        83,
+        120,
+        115
+      ],
+      "v7": [
+        78,
+        89,
+        120,
+        115
+      ]
+    },
+    "Phone-like pooled": {
+      "v6": [
+        78,
+        81,
+        123,
+        190
+      ],
+      "v7": [
+        71,
+        89,
+        123,
+        190
+      ]
+    }
+  },
+  "feedback_clips": {
+    "v6": "face-deepfake clip missed (10% of frames flagged); AI-generated clip missed; real video and real photo correct",
+    "v7": "v8: face-deepfake feedback clip caught; Jethalal and Kohli real reels not flagged (these clips were part of v8 training, so not an unseen test); AI-generated clip still missed (face model only)"
+  }
+}

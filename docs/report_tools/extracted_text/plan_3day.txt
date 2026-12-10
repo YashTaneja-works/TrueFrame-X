@@ -1,0 +1,803 @@
+# Deepfake_Detector_Final_3Day_Plan.docx
+
+Multimodal Real-Time Deepfake Detector
+
+Final Root-Cause Analysis and 3-Day Improvement Plan
+
+Capstone Project, B.Tech Computer Engineering, MPSTME Shirpur (Session 2025-26)
+
+1. Executive Summary
+
+Your detector reached about 96.8% accuracy and a similar AUC on Celeb-DF, but it performs poorly on real reels. This is mainly a domain-shift (generalization) problem: the Celeb-DF score measures how well the model separates Celeb-DF real from Celeb-DF fake. Reels differ in compression, resolution, framing, filters, audio, fake-generation methods and in how rare fakes are.
+
+Constraints: the paper is already published (so its model, data and reported numbers stay as they are), the system is multimodal, and you have 3 days before an external evaluation demo. The strategy is therefore:
+
+Treat the published system as v1 and add a deployment-hardening layer (v1.1). Keep the paper's numbers untouched. Add an "extended in-the-wild evaluation" on real reels, showing how v1 behaves and how much the fixes improve it. No new architecture, no retraining from scratch.
+
+What gives the biggest gain in 3 days
+
+Fix any train-versus-live preprocessing mismatch (often a large, instant jump).
+
+Calibrate each modality separately and replace plain fusion with learned late fusion that can say Uncertain.
+
+Add a quality gate, scene-cut reset and sliding-window smoothing to the live pipeline.
+
+Fine-tune only the heads / fusion layers (backbones frozen) with compression and blur augmentation plus real reels as hard negatives.
+
+Set the decision threshold at a low false-positive rate on real reels instead of 0.5.
+
+Prepare a rehearsed demo with pre-tested clips, a backup recording and honest answers about limitations.
+
+2. Scope, Inputs and Assumptions
+
+The uploaded interim-report file is the department's blank template and has no project content, so this plan uses only what you told me:
+
+Multimodal real-time deepfake detector trained on Celeb-DF; 96.8% accuracy and similar AUC.
+
+Poor results on real reels while scrolling.
+
+Paper already published; external evaluation demo in 3 days; you will do most of the work; Antigravity is the development tool.
+
+Assumptions I had to make: the two modalities are visual (face video) and audio (speech) with a late-fusion or joint head; adjust the modality-specific steps if yours differ (for example frequency or physiological signals). I have not seen your code, architecture, data split or how the app captures video. Likelihood ratings are my estimates; Section 5 gives the tests that confirm them.
+
+3. Why 96.8% on Celeb-DF Does Not Mean It Works on Reels
+
+A model is only guaranteed to work on data like its test set. Celeb-DF test data come from the same 59-celebrity, YouTube-sourced, single-method distribution as the training data. Reels differ on almost every axis:
+
+Published studies repeatedly show that detectors with near-perfect in-dataset scores lose much of their accuracy on in-the-wild social-media video. Your result fits that pattern, so the plan targets generalization, calibration and a careful live pipeline rather than a bigger network.
+
+4. Complete List of Causes and Fixes
+
+Summary table, then detail for each cause. Likelihood is my estimate before seeing your code; confirm each with the test given.
+
+4.1 Detailed Causes
+
+C1. Narrow training distribution (Celeb-DF only)
+
+Category: Data     Likelihood: High
+
+Why it hurts
+
+Celeb-DF v2 has roughly 590 real and 5,639 fake videos built around about 59 celebrities, mostly interview-style, frontal, well-lit faces, all made with one face-swap pipeline. The model learns "what Celeb-DF fakes look like", not "what manipulation looks like". A 96.8% score proves it learned that dataset, not that it generalizes.
+
+How to confirm
+
+Run the trained model, unchanged, on FaceForensics++, DFDC, WildDeepfake and DF40 test sets. A large AUC drop (e.g. 0.97 to 0.55-0.70) confirms this cause.
+
+Fix
+
+Train on several datasets together (Celeb-DF + FF++ + DFDC subset + WildDeepfake/DF40) and evaluate leave-one-dataset-out.
+
+Add your own in-the-wild real clips as hard negatives (Phase 1).
+
+Report in-dataset and cross-dataset results separately in the report.
+
+C2. Data leakage / flawed train-test split
+
+Category: Evaluation     Likelihood: High
+
+Why it hurts
+
+If frames were randomly split into train and test, frames from the same video (and same celebrity) land on both sides. Consecutive frames are near duplicates, so the model memorizes identities and scenes and the score is inflated.
+
+How to confirm
+
+Inspect the split code. Check that video IDs and identities are disjoint between train/val/test. Re-evaluate on the official Celeb-DF test list (List_of_testing_videos.txt) only.
+
+Fix
+
+Split by video and identity before extracting frames (Appendix A, snippet 1).
+
+Freeze the test set; never tune on it; use a separate validation set for early stopping and threshold choice.
+
+Recompute all reported numbers after the fix; expect 96.8% to fall.
+
+C3. Class imbalance and misleading metrics
+
+Category: Evaluation     Likelihood: High
+
+Why it hurts
+
+Celeb-DF has about 10 fakes per real video. A model that always says "fake" already scores about 90% accuracy. Accuracy and a single AUC hide how the model behaves at the operating point you actually use on reels, where nearly everything is real.
+
+How to confirm
+
+Print the confusion matrix, balanced accuracy, and the always-fake baseline. Look at the false-positive rate on real clips only.
+
+Fix
+
+Use balanced sampling or class-weighted loss; evaluate with balanced accuracy, EER, PR-AUC and TPR at fixed FPR (1% and 5%).
+
+Always show the baseline and confidence intervals (bootstrap over videos, not frames).
+
+C4. Compression, resolution and quality domain gap
+
+Category: Data     Likelihood: High
+
+Why it hurts
+
+Reels are uploaded, transcoded by the platform (H.264/HEVC at low bitrate), rescaled and often re-edited in-app, then re-compressed again when streamed or screen-captured. Many detectors rely on high-frequency blending and texture artifacts that this pipeline destroys.
+
+How to confirm
+
+Take the Celeb-DF test videos and re-encode with ffmpeg at CRF 28, 35, 40 and at 480p/360p. Plot AUC versus CRF. A steep fall confirms the gap.
+
+Fix
+
+Add random re-compression, downscale-upscale, JPEG, blur and noise augmentation (Appendix A, snippet 2).
+
+Train on multiple quality levels (FF++ c23 and c40 style) and pre-generate compressed copies of the training set.
+
+Avoid any test-time sharpening that is not also applied in training.
+
+C5. Shortcut learning and overfitting to dataset artifacts
+
+Category: Model     Likelihood: High
+
+Why it hurts
+
+In Celeb-DF the real videos are original YouTube footage while the fakes are re-synthesized and re-encoded, so real and fake differ in compression history, colour, sharpness and background as well as in the face. A CNN can separate them using cues that do not exist in reels.
+
+How to confirm
+
+Use Grad-CAM or occlusion maps: is attention on the face boundary and skin texture, or on the background and borders? Train a quick baseline on background-only or face-masked crops; a high AUC means shortcuts.
+
+Fix
+
+Use a consistent crop with a fixed margin and mask or randomize the background.
+
+Add blending-based self-supervised fakes (Face X-ray / Self-Blended Images style) so the model must learn manipulation traces.
+
+Regularize: stronger augmentation, label smoothing, weight decay, early stopping on cross-dataset validation, optionally SAM optimizer.
+
+C6. Preprocessing mismatch between training and live inference
+
+Category: Pipeline     Likelihood: High
+
+Why it hurts
+
+Different face detector, crop margin, alignment, interpolation (bilinear vs area), colour order (BGR vs RGB), normalization constants or aspect-ratio squashing between training and the live app shift the input distribution and silently wreck accuracy.
+
+How to confirm
+
+Parity test: feed the same frame through the training preprocessing and the live preprocessing and compare tensors and logits (Appendix A, snippet 6). They must match to within numerical tolerance.
+
+Fix
+
+Create one shared preprocessing module imported by both training and inference code.
+
+Unit-test it; dump 50 live crops to disk and view them next to training crops.
+
+Version the preprocessing config alongside every checkpoint.
+
+C7. Reel-specific visual content
+
+Category: Data     Likelihood: High
+
+Why it hurts
+
+Reels contain beauty filters, AR face effects, stickers, text and caption overlays, split-screen and picture-in-picture, fast cuts, zooms, vertical framing, small or off-angle faces, hands and masks over faces, motion blur and low light. Skin-smoothing and reshaping filters look like manipulation traces, so real reels get flagged as fake.
+
+How to confirm
+
+Collect about 200 real reels, run the detector, and bucket the false positives by attribute (filter, small face, motion blur, overlay, multiple faces). The worst bucket is your priority.
+
+Fix
+
+Add filtered and edited real reels as hard negatives; consider a separate "filter present" label.
+
+Add a quality gate: skip or down-weight frames with face height below about 80 px, heavy blur, extreme pose or occlusion.
+
+Return "Uncertain" instead of forcing Real/Fake on low-quality frames.
+
+C8. Fake generation methods not covered
+
+Category: Data     Likelihood: High
+
+Why it hurts
+
+Celeb-DF covers a single face-swap method. Reels now carry app-based face swaps, face reenactment, lip-sync fakes, talking-head avatars and fully AI-generated video. Detectors trained on one generator usually miss others.
+
+How to confirm
+
+Test on a small set of fakes from several generators (DF40 is a good source with many methods) and measure recall per method.
+
+Fix
+
+Train with multi-generator data (DF40, DFDC, FF++ methods).
+
+Consider a pretrained foundation backbone (e.g. CLIP ViT) fine-tuned with LoRA or adapters; these tend to generalize better to unseen generators.
+
+Plan a periodic refresh: new generators appear constantly, so state this as a limitation.
+
+C9. Single-frame spatial model with no temporal reasoning
+
+Category: Model     Likelihood: Medium
+
+Why it hurts
+
+Frame-by-frame decisions flicker and ignore temporal clues such as unstable face boundaries, blink and mouth inconsistency and identity flicker. On reels, single frames are often too noisy to trust.
+
+How to confirm
+
+Plot the per-frame score over time for one real and one fake reel. Large oscillation indicates the need for temporal aggregation.
+
+Fix
+
+Quick win: aggregate scores over a sliding window with mean logit or EMA (Appendix A, snippet 5).
+
+Better: extract frame embeddings and feed 16-32 of them to a small temporal transformer or GRU, or fine-tune a video backbone.
+
+C10. Threshold, calibration and base-rate problem
+
+Category: Evaluation     Likelihood: High
+
+Why it hurts
+
+The 0.5 threshold was tuned for Celeb-DF. Under domain shift the scores are badly calibrated. Also, real reels are overwhelmingly real, so even a modest false-positive rate makes most alerts wrong. Example: out of 10,000 reels with 2% fake, a detector with 90% TPR and 5% FPR raises 180 true and 490 false alarms, so only about 27% of alerts are correct.
+
+How to confirm
+
+Histogram of scores on real reels; reliability diagram and Expected Calibration Error; precision at the expected prevalence.
+
+Fix
+
+Calibrate (temperature scaling, Appendix A snippet 4) on a validation set that resembles reels.
+
+Choose the threshold for a target FPR (e.g. 1%) on real reels instead of using 0.5 (snippet 3).
+
+Use three outputs: Real, Fake, Uncertain, and require several consecutive windows above threshold before alerting.
+
+C11. Real-time inference engineering (sampling, latency, quantization)
+
+Category: Pipeline     Likelihood: Medium
+
+Why it hurts
+
+To stay real-time the app may skip frames, downsize aggressively, use FP16/INT8 or ONNX/TensorRT, or run multithreaded queues that drop frames. Each can change outputs; missing model.eval() or leftover BatchNorm statistics also change them.
+
+How to confirm
+
+Compare offline FP32 logits with live logits on the same frames; profile per-stage latency; check that frame drop rate is logged.
+
+Fix
+
+Validate every optimization (FP16, INT8, ONNX) against FP32 on a fixed test set and recalibrate after quantization.
+
+Use fixed-length windows with a bounded queue and explicit drop policy; measure end-to-end latency budget (Section 8).
+
+C12. Screen-capture and streaming artifacts
+
+Category: Pipeline     Likelihood: Medium
+
+Why it hurts
+
+If the detector watches a phone or browser while the user scrolls, the capture adds scaling, UI chrome, DPI scaling, colour-profile changes and another compression layer. During scroll and reel transitions frames mix two videos or are heavily motion-blurred.
+
+How to confirm
+
+Save raw captured frames next to the source video frames and compare visually and with PSNR/SSIM; look at scores during transitions.
+
+Fix
+
+Capture at native resolution, crop only the video region, avoid rescaling before face detection.
+
+Detect scene cuts and scroll transitions; discard those frames and reset the temporal buffer on every cut.
+
+C13. Face detection and tracking failures
+
+Category: Pipeline     Likelihood: Medium
+
+Why it hurts
+
+Missed detections on small or profile faces, jittery boxes, picking the wrong face (background person, poster) and inconsistent handling of multiple faces all feed bad crops to the classifier.
+
+How to confirm
+
+Log detection rate, face size distribution and number of faces per frame; view a sample of crops.
+
+Fix
+
+Use a stronger detector (RetinaFace, YuNet, MediaPipe or a YOLO-face model) plus a tracker (IoU/ByteTrack).
+
+Smooth boxes over time, score each track separately and aggregate per track, with a minimum face size rule.
+
+C14. No ground truth for the real-reels test
+
+Category: Evaluation     Likelihood: Medium
+
+Why it hurts
+
+If the reels you scrolled are not labelled, "not proper results" is subjective. Some real reels are edited or AI-generated and some fakes are undetectable by design. Without labels you cannot measure progress.
+
+How to confirm
+
+Ask: for how many scrolled reels do you know with certainty whether they are real or fake?
+
+Fix
+
+Build a small labelled reels benchmark (e.g. 200 verified real, 100 known fake, with provenance notes and two annotators).
+
+Use it only for validation/testing, never for training, so it stays an honest measure.
+
+C15. Implementation bugs
+
+Category: Pipeline     Likelihood: Medium
+
+Why it hurts
+
+Common silent bugs: model.eval() not called, wrong label index for "fake", sigmoid vs softmax confusion, BGR vs RGB, wrong normalization, wrong input size, last-epoch instead of best checkpoint, FP16 overflow.
+
+How to confirm
+
+Work through the checklist in Appendix B and run the parity test from C6.
+
+Fix
+
+Fix and add unit tests so the same bug cannot return; log checkpoint hash and preprocessing config in every run.
+
+C16. Second modality (audio) shifts too
+
+Category: Model     Likelihood: Medium
+
+Why it hurts
+
+In a multimodal detector each branch has its own domain gap. Dataset audio is clean speech; reels carry background music, voice effects, noise, AAC compression, different loudness and often no speech at all. The audio branch can then output confident but meaningless scores.
+
+How to confirm
+
+Evaluate each modality separately on your labelled reels. Count how many reels have no speech or are mostly music, and check the audio-only false-positive rate.
+
+Fix
+
+Resample to the training sample rate, normalize loudness, and run voice-activity detection; skip or down-weight audio when there is no clear speech.
+
+Calibrate the audio branch on its own (temperature scaling) and report it separately.
+
+Add noisy / music-mixed / compressed audio augmentation if you fine-tune that branch.
+
+C17. Fusion layer fails when one modality is wrong
+
+Category: Model     Likelihood: High
+
+Why it hurts
+
+Fusion trained on Celeb-DF learns that both modalities agree. Under domain shift one branch often fails while the other is fine, and fixed averaging or a dataset-trained fusion layer lets the bad branch drag the final answer down. Fused accuracy can end up below the best single modality.
+
+How to confirm
+
+Compare video-only, audio-only and fused AUC / FPR on your validation reels. If fused is worse than the best single branch, the fusion is the problem.
+
+Fix
+
+Calibrate each branch first, then train a small late-fusion model (logistic regression) on the calibrated scores plus quality and agreement features, using reels validation data only (Appendix A, snippet 7).
+
+If the branches disagree strongly or one has low quality or no signal, output Uncertain or fall back to the reliable branch.
+
+4.2 What Can Be Fixed in 3 Days
+
+Do = in the 3-day plan. Partial = reduced, not solved. Future = state as a limitation and future work.
+
+5. Diagnosis Protocol (Day 1, Before Changing Anything)
+
+Run in order; each takes minutes to hours. Log every result in one CSV (experiment, checkpoint, dataset, modality, metric, value). Skip a step if it is not possible in time and note it.
+
+6. Final 3-Day Plan
+
+Assumes about 10 working hours per day. Keep three separate reel sets from the start: train-negatives (real reels only, about 150-200, used for hard-negative fine-tuning), validation (about 60 labelled, used for calibration, fusion and threshold), and locked test (about 60 or more labelled, touched exactly once on Day 3). Never mix them.
+
+Day 1: Diagnose and Harden the Pipeline (no retraining)
+
+Day 2: Accuracy Improvements
+
+Fallback rule: if head fine-tuning does not beat the baseline on validation reels by midday on Day 2, drop it. Keep the v1 weights and rely on pipeline hardening, per-modality calibration, fusion and threshold, which already give most of the gain.
+
+Day 3: Freeze, Evaluate Once, Prepare the Demo
+
+Deliberately Cut
+
+New backbones, training from scratch, new datasets needing access approval, temporal transformers, INT8 / TensorRT export.
+
+Any change to the published model's reported numbers. Present new numbers only as an extended evaluation.
+
+Honest Expectations
+
+In 3 days you can realistically lower the false-positive rate on real reels, stabilize the live output, and show calibrated, explainable behaviour. You cannot make a single-dataset detector solve unseen generators. Define success as a measured improvement on your labelled reels, not as a large headline accuracy figure.
+
+7. Evaluation Protocol
+
+Report video-level metrics (not frame-level), bootstrap 95% confidence intervals, calibration (ECE) and a short ablation (gate on/off, smoothing on/off, calibration on/off, fusion type). With a small test set, say so and show the intervals; honest uncertainty is respected more than an inflated number.
+
+8. Target Real-Time Pipeline (v1.1)
+
+9. How to Execute the 3-Day Plan in Antigravity
+
+Antigravity is Google's agent-first IDE, where agents can plan, edit code, run terminal commands and produce reviewable artifacts such as plans and task lists. Exact feature names change between releases, so check its current documentation. With 3 days, use it to write and test code fast while you keep control of evaluation and decisions.
+
+9.1 Setup (first 30 minutes)
+
+Repository folders: src/preprocess, src/models, src/fusion, src/eval, src/live, configs, experiments (results CSV, logs), reels_manifest (CSV only, not videos), tests, demo.
+
+Write PROJECT_CONTEXT.md (or the project rules file your Antigravity version supports) containing: the facts in Section 2, the v1 / v1.1 strategy, the three reel sets and their rules, the metric definitions in Section 7, and the guardrails in 9.3. Point every agent session to it.
+
+Use planning mode for anything touching several files and read the plan before approving. Use fast mode only for small edits.
+
+Run at most 2-3 agents in parallel on separate folders or branches (for example evaluation harness, live pipeline, fusion). Merge after you review each diff.
+
+9.2 Prompt Sequence (time-boxed)
+
+9.3 Guardrails for Agent Work
+
+The agent must never read, regenerate or train on the locked test split or tune anything using it.
+
+Every change needs a test or a measured number, not a claim that it should work.
+
+Pin seeds and library versions; save the config hash with every result.
+
+Review diffs yourself, especially preprocessing, label index, calibration and threshold code.
+
+Train and evaluate on your own GPU machine; keep raw videos out of the repository.
+
+If an agent task is not done within its time box, take the simpler version and move on.
+
+10. Demo and Evaluator Plan
+
+10.1 Talk Structure (5-7 minutes)
+
+10.2 Demo Safety
+
+Choose the demo clips before the final test and include a hard case; do not cherry-pick only successes.
+
+Have a pre-recorded backup video and a file-replay mode in case live capture or the network fails.
+
+Do not show private accounts or other people's personal content on screen; use clips you have the right to show.
+
+Never state that a named person is fake; say "the model flags this clip as likely manipulated with confidence X".
+
+10.3 Likely Questions
+
+11. Risks, Ethics and Honest Limitations
+
+No detector is perfect. Present outputs as probabilities with an Uncertain state, never as proof.
+
+Privacy and terms of service. Do not scrape or redistribute personal reels; use consented, openly licensed or your own clips and store only what you need.
+
+Dataset licences. Follow the terms of every dataset and cite properly.
+
+Arms race. New generators lower accuracy over time; present periodic retraining as future work.
+
+False accusations. A false positive can harm a real person, which is why the threshold uses a low FPR and an Uncertain state.
+
+Published-work integrity. Keep v1 results as published; label everything new as an extended evaluation.
+
+Appendix A: Code Snippets
+
+Starting points to adapt, not tested against your repository.
+
+Snippet 1: Group-aware split (no video or identity leakage)
+
+import pandas as pd
+
+from sklearn.model_selection import GroupShuffleSplit
+
+df = pd.read_csv("manifest.csv")  # path,label,video_id,identity_id
+
+gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+
+tr, te = next(gss.split(df, df.label, groups=df.identity_id))
+
+assert set(df.iloc[tr].video_id).isdisjoint(df.iloc[te].video_id)
+
+assert set(df.iloc[tr].identity_id).isdisjoint(df.iloc[te].identity_id)
+
+Snippet 2: Random re-compression augmentation (ffmpeg)
+
+import random, subprocess
+
+def recompress(src, dst):
+
+crf = random.choice([23, 28, 32, 36, 40])
+
+height = random.choice([360, 480, 720])
+
+subprocess.run([
+
+"ffmpeg", "-y", "-i", src,
+
+"-vf", f"scale=-2:{height}",
+
+"-c:v", "libx264", "-crf", str(crf), "-preset", "veryfast",
+
+"-c:a", "aac", "-b:a", "64k", dst
+
+], check=True)
+
+Snippet 3: Threshold at a target false-positive rate
+
+import numpy as np
+
+from sklearn.metrics import roc_curve
+
+fpr, tpr, thr = roc_curve(y_val, scores_val)   # y: 1 = fake; use VALIDATION data
+
+i = np.searchsorted(fpr, 0.01, side="right") - 1
+
+print("threshold:", thr[i], "TPR at FPR<=1%:", tpr[i])
+
+Snippet 4: Temperature scaling (run once per modality)
+
+import torch
+
+import torch.nn.functional as F
+
+T = torch.nn.Parameter(torch.ones(1))
+
+opt = torch.optim.LBFGS([T], lr=0.1, max_iter=50)
+
+def closure():
+
+opt.zero_grad()
+
+loss = F.binary_cross_entropy_with_logits(val_logits / T, val_labels.float())
+
+loss.backward()
+
+return loss
+
+opt.step(closure)
+
+calibrated_logits = test_logits / T.detach()
+
+Snippet 5: Streaming aggregation per face track
+
+from collections import deque
+
+class TrackScorer:
+
+def __init__(self, win=32, alpha=0.2):
+
+self.buf = deque(maxlen=win)
+
+self.ema = None
+
+self.alpha = alpha
+
+def update(self, logit):
+
+self.buf.append(logit)
+
+self.ema = logit if self.ema is None else self.alpha * logit + (1 - self.alpha) * self.ema
+
+return self.ema, sum(self.buf) / len(self.buf)
+
+def reset(self):          # call on every scene cut or lost track
+
+self.buf.clear()
+
+self.ema = None
+
+Snippet 6: Train-versus-live preprocessing parity test
+
+import torch
+
+a = train_preprocess(frame_bgr)       # tensor from training pipeline
+
+b = live_preprocess(frame_bgr)        # tensor from live pipeline
+
+print("max abs diff:", (a - b).abs().max().item())
+
+model.eval()
+
+with torch.no_grad():
+
+print("logit diff:", (model(a[None]) - model(b[None])).abs().item())
+
+Snippet 7: Heads-only fine-tuning and learned late fusion
+
+import numpy as np
+
+from sklearn.linear_model import LogisticRegression
+
+# 1) freeze backbones, train heads only
+
+for prm in model.video_backbone.parameters(): prm.requires_grad = False
+
+for prm in model.audio_backbone.parameters(): prm.requires_grad = False
+
+opt = torch.optim.AdamW([q for q in model.parameters() if q.requires_grad],
+
+lr=1e-4, weight_decay=1e-2)
+
+# 2) late fusion on VALIDATION reels (calibrated logits + quality features)
+
+X_val = np.stack([v_logit, a_logit, np.abs(v_logit - a_logit),
+
+face_quality, speech_ratio], axis=1)
+
+fusion = LogisticRegression(C=1.0, class_weight="balanced").fit(X_val, y_val)
+
+def decide(p, lo, hi):
+
+return "Real" if p < lo else "Fake" if p > hi else "Uncertain"
+
+Appendix B: Bug Checklist
+
+Appendix C: Future-Work Datasets and Methods
+
+Not for the 3-day window; list in the future-scope slide (verify access terms yourself).
+
+
+--- Table 0 ---
+Factor | Celeb-DF | Real reels
+Content | Celebrity interviews, frontal, steady camera | Everyday people, dancing, selfies, vlogs, memes, any pose
+Quality | Moderate compression, 1 pass | Several compression passes, low bitrate, rescaled to 720x1280
+Edits | None | Filters, effects, stickers, text, cuts, zooms, transitions
+Audio | Clean speech | Music, effects, noise, voice-overs, often no speech
+Fake methods | One face-swap pipeline | Many swap apps, reenactment, lip-sync, fully AI-generated video
+Class ratio | About 10 fake : 1 real | Mostly real
+Capture | Clean video files | Possibly screen-captured, scaled, with UI and scroll motion
+
+
+--- Table 1 ---
+ID | Cause | Category | Likelihood | Primary fix
+C1 | Narrow training distribution (Celeb-DF only) | Data | High | Train on several datasets together (Celeb-DF + FF++ + DFDC subset + WildDeepfake/DF40) and evaluate leave-one-dataset-out.
+C2 | Data leakage / flawed train-test split | Evaluation | High | Split by video and identity before extracting frames (Appendix A, snippet 1).
+C3 | Class imbalance and misleading metrics | Evaluation | High | Use balanced sampling or class-weighted loss; evaluate with balanced accuracy, EER, PR-AUC and TPR at fixed FPR (1% and 5%).
+C4 | Compression, resolution and quality domain gap | Data | High | Add random re-compression, downscale-upscale, JPEG, blur and noise augmentation (Appendix A, snippet 2).
+C5 | Shortcut learning and overfitting to dataset artifacts | Model | High | Use a consistent crop with a fixed margin and mask or randomize the background.
+C6 | Preprocessing mismatch between training and live inference | Pipeline | High | Create one shared preprocessing module imported by both training and inference code.
+C7 | Reel-specific visual content | Data | High | Add filtered and edited real reels as hard negatives; consider a separate "filter present" label.
+C8 | Fake generation methods not covered | Data | High | Train with multi-generator data (DF40, DFDC, FF++ methods).
+C9 | Single-frame spatial model with no temporal reasoning | Model | Medium | Quick win: aggregate scores over a sliding window with mean logit or EMA (Appendix A, snippet 5).
+C10 | Threshold, calibration and base-rate problem | Evaluation | High | Calibrate (temperature scaling, Appendix A snippet 4) on a validation set that resembles reels.
+C11 | Real-time inference engineering (sampling, latency, quantization) | Pipeline | Medium | Validate every optimization (FP16, INT8, ONNX) against FP32 on a fixed test set and recalibrate after quantization.
+C12 | Screen-capture and streaming artifacts | Pipeline | Medium | Capture at native resolution, crop only the video region, avoid rescaling before face detection.
+C13 | Face detection and tracking failures | Pipeline | Medium | Use a stronger detector (RetinaFace, YuNet, MediaPipe or a YOLO-face model) plus a tracker (IoU/ByteTrack).
+C14 | No ground truth for the real-reels test | Evaluation | Medium | Build a small labelled reels benchmark (e.g. 200 verified real, 100 known fake, with provenance notes and two annotators).
+C15 | Implementation bugs | Pipeline | Medium | Fix and add unit tests so the same bug cannot return; log checkpoint hash and preprocessing config in every run.
+C16 | Second modality (audio) shifts too | Model | Medium | Resample to the training sample rate, normalize loudness, and run voice-activity detection; skip or down-weight audio when there is no clear speech.
+C17 | Fusion layer fails when one modality is wrong | Model | High | Calibrate each branch first, then train a small late-fusion model (logistic regression) on the calibrated scores plus quality and agreement features, using reels validation data only (Appendix A, snippet 7).
+
+
+--- Table 2 ---
+ID | Cause | 3-day status | 3-day action
+C1 | Narrow training data | Partial | Add real reels as hard negatives; multi-dataset training is future work.
+C2 | Split leakage | Do | Re-evaluate on the official Celeb-DF test list at video level as an extra check; do not alter the paper's numbers.
+C3 | Imbalance / metrics | Do | Report balanced accuracy, EER, TPR at fixed FPR and the always-fake baseline.
+C4 | Compression gap | Do | Compression and blur augmentation in head fine-tuning; compression sweep for the demo slide.
+C5 | Shortcut learning | Partial | Augmentation and hard negatives; Grad-CAM figures; blending-based training is future work.
+C6 | Preprocessing mismatch | Do | Parity test, one shared preprocessing module.
+C7 | Reel content (filters etc.) | Do | Filtered real reels as hard negatives; quality gate; Uncertain state.
+C8 | Unseen generators | Future | State plainly as a limitation; test a few extra fakes only if time allows.
+C9 | No temporal reasoning | Do | Sliding-window smoothing and persistence rule (not a new temporal model).
+C10 | Threshold / calibration | Do | Temperature scaling per modality; threshold at about 1% FPR on validation reels.
+C11 | Real-time engineering | Partial | Validate FPS and drop rate; no INT8 or new export.
+C12 | Screen-capture artifacts | Do | Native-resolution capture, scene-cut and transition handling.
+C13 | Face detection / tracking | Partial | Minimum face size, box smoothing, per-face scoring.
+C14 | No ground truth | Do | Labelled reels set: train-negatives, validation and locked test.
+C15 | Implementation bugs | Do | Bug checklist (Appendix B).
+C16 | Audio domain shift | Do | Loudness normalization, VAD, separate calibration.
+C17 | Fusion failure | Do | Learned late fusion on calibrated scores with fallback and Uncertain.
+
+
+--- Table 3 ---
+Step | Experiment | Measure | How to read it
+D0 | Freeze v1 checkpoints (read-only copy, tagged v1) | Checkpoint hashes | Guarantees the published system is preserved.
+D1 | Parity test: same frames through training and live preprocessing (video and audio) | Max tensor and logit difference | Any difference means C6, C11, C15; fix first.
+D2 | Bug checklist (Appendix B) | Pass / fail list | Silent bugs often explain a large part of the drop.
+D3 | Per-modality and fused evaluation on validation reels | AUC, FPR, TPR at fixed FPR per modality | Shows which branch fails and whether fusion hurts (C16, C17).
+D4 | Official Celeb-DF test list, video-level re-check | AUC, balanced accuracy, always-fake baseline | Large fall means leakage or imbalance (C2, C3).
+D5 | Compression sweep: CRF 23/28/35/40 and 720/480/360p | AUC versus quality | Steep fall means C4.
+D6 | False-positive bucketing on real reels | FP rate by filter, face size, blur, overlay, no-speech audio, transitions | Prioritizes gating and hard negatives (C7, C12, C13, C16).
+D7 | Score timelines for one real and one fake reel | Per-frame oscillation | Confirms the need for smoothing (C9).
+D8 | Grad-CAM on a few correct and wrong cases | Attention maps | Useful evidence for C5 and a strong demo slide.
+
+
+--- Table 4 ---
+Time | Task | Done when
+0-1 h | Set up repo and PROJECT_CONTEXT.md; freeze v1 checkpoints; start the experiment CSV (D0). | v1 weights copied read-only and hashed.
+1-2.5 h | Parity test and bug checklist for both modalities (D1, D2). Fix what they expose. | Live logits match offline logits on the same frames.
+2.5-5 h | Collect and label the three reel sets. Real reels are easy; for fakes use known deepfake clips from licensed or public datasets, and verified samples only. Write provenance in a sheet. | Validation and locked test labelled; locked test stored separately.
+5-7 h | Per-modality and fused baseline on validation reels; false-positive bucketing (D3, D5, D6, D7). | Baseline table and top 3 failure buckets written down.
+7-10 h | Harden live app: shared preprocessing, face-size and blur gate, scene-cut reset, sliding window with EMA, Real / Fake / Uncertain output. | Live app runs stable on 5 reels with smoothed scores.
+
+
+--- Table 5 ---
+Time | Task | Done when
+0-3 h | Fine-tune heads and fusion only (backbones frozen) on Celeb-DF plus train-negative reels, with compression, rescale, blur and audio-noise augmentation. Small learning rate, early stop on validation reels. | Validation FPR on real reels lower than baseline without large TPR loss.
+3-4.5 h | Temperature-scale each modality on validation reels; report ECE before and after. | Calibrated per-modality scores saved.
+4.5-6.5 h | Train logistic-regression late fusion on calibrated scores plus quality and agreement features; add fallback and Uncertain rule. | Fused result at least as good as the best single modality.
+6.5-7.5 h | Choose threshold at about 1% FPR on validation reels; record the TPR at that point. | Threshold and temperatures stored in the config.
+7.5-10 h | Re-run live test on unseen reels; fix the top remaining failure bucket; save Grad-CAM figures. | Config frozen at the end of Day 2.
+
+
+--- Table 6 ---
+Time | Task | Done when
+0-1.5 h | Run the locked test reels exactly once with v1 and v1.1; compute all metrics with bootstrap confidence intervals over videos. | Final results table saved.
+1.5-2.5 h | Code freeze. Tag the release. No changes after this point. | Git tag and config hash recorded.
+2.5-5 h | Build the evaluator-facing material: results table, compression-sweep chart, Grad-CAM figures, pipeline diagram, limitation slide. | Five to seven slides ready.
+5-7 h | Demo preparation: choose 6 clips beforehand (2 real, 2 fake, 1 filtered real, 1 hard case), record a backup screen capture, test offline. | Demo runs twice end to end without edits.
+7-9 h | Rehearse the talk and Q&A (Section 10), time it to 5-7 minutes. | Two full rehearsals done.
+9-10 h | Final checks: laptop charged, files copied to USB and cloud, backup video opens, no personal reels visible on screen. | Checklist ticked.
+
+
+--- Table 7 ---
+Level | What | Metrics
+Published (v1) | As in the paper; do not modify | Quote exactly as published
+Re-check | Official Celeb-DF test list, video-level | AUC, EER, balanced accuracy, always-fake baseline
+Robustness | Compression, resolution, blur sweeps | AUC versus severity curves
+Extended in-the-wild | Locked labelled reels test set, v1 versus v1.1, per modality and fused | FPR on real, TPR on fake, TPR at 1% and 5% FPR, precision at expected prevalence, Uncertain rate
+System | Live app end to end | FPS, latency, frame drop rate, alert stability
+
+
+--- Table 8 ---
+# | Stage | Design notes
+1 | Capture | Native resolution; crop only the video area; no early rescaling; timestamps for audio-video alignment.
+2 | Scene-cut / scroll detection | Frame-difference or histogram threshold; drop transition frames; reset all buffers.
+3 | Face detection and tracking | Stable detector plus simple tracker; smooth boxes; minimum face size; per-face scoring.
+4 | Quality gate | Reject blur, extreme pose, occlusion, tiny faces; for audio, run VAD and skip non-speech.
+5 | Preprocess | One shared module for training and live; same crop margin, interpolation, normalization, sample rate.
+6 | Per-modality inference | Video and audio branches produce logits independently.
+7 | Calibration | Temperature scaling per modality.
+8 | Learned late fusion | Logistic regression on calibrated logits plus quality and agreement features; fallback to the reliable branch.
+9 | Aggregation | Sliding window of 16-32 frames; EMA; persistence across windows before alert.
+10 | Decision | Threshold at target FPR; Real / Fake / Uncertain; confidence shown with modality breakdown.
+
+
+--- Table 9 ---
+Prompt | Text to paste
+Day 1 / P1 Audit (1.5 h) | Read the repository. Do not change model weights or training code. (1) List every place where training and live inference preprocess video frames and audio (face detector, crop margin, resize and interpolation, colour order, normalization, audio sample rate and loudness). (2) Write a parity test that passes the same input through both paths and reports the maximum tensor and logit differences. (3) Check model.eval() and no_grad, the fake-class index, sigmoid versus softmax. Report findings first, then propose minimal fixes.
+Day 1 / P2 Eval harness (2 h) | Create src/eval that loads a reels manifest CSV (path, label, video_id, split in {train_neg, val, test}) and outputs AUC, EER, balanced accuracy, TPR at FPR 1% and 5%, ECE and bootstrap 95% confidence intervals over videos, for video-only, audio-only and fused scores. Add an always-fake baseline row and a compression sweep with ffmpeg (CRF 23/28/35/40, 720/480/360p). The test split must be loadable only through an explicit --final flag.
+Day 1 / P3 Live hardening (3 h) | Refactor src/live to use a single shared preprocessing module. Add a face-size and blur quality gate, scene-cut detection that resets buffers, voice-activity detection for audio, sliding-window EMA aggregation per face, and a Real / Fake / Uncertain output. Add unit tests and a log of gate rejections and latency per stage.
+Day 2 / P4 Head fine-tuning (3 h) | Freeze both backbones and fine-tune only the heads and fusion layers with AdamW (low learning rate, weight decay). Data: Celeb-DF plus train_neg reels as real examples. Augmentations: random ffmpeg H.264 recompression, rescale, JPEG, blur, noise; audio: noise, music mixing, loudness change, AAC compression. Early stop on the val reels. Log every run with config and checkpoint hash. Never read the test split.
+Day 2 / P5 Calibration and fusion (3 h) | Implement per-modality temperature scaling on val reels and report ECE before and after. Train a logistic-regression late fusion on calibrated logits plus quality and agreement features using val reels only. Add a fallback to the better modality and an Uncertain rule when branches disagree. Choose the threshold at about 1% FPR on val and save temperatures, fusion weights and threshold in the config.
+Day 3 / P6 Final evaluation (1.5 h) | Using the frozen config, run the locked test split once with --final for v1 and v1.1, produce the results table, confidence intervals, compression chart and ablation table as CSV and PNG. Do not modify any code or config during this run.
+Day 3 / P7 Demo UI (2 h) | Build a simple demo screen for the live pipeline showing the video, the smoothed fake-probability timeline, the decision (Real / Fake / Uncertain), per-modality scores and the quality-gate status. Add a mode that replays a pre-recorded clip file so the demo works without live capture.
+
+
+--- Table 10 ---
+# | Part | Content
+1 | Problem | Deepfakes on short-video platforms; why in-dataset accuracy is not enough.
+2 | v1 (published) | Architecture and Celeb-DF results as published; state them unchanged.
+3 | Finding | Extended in-the-wild test on real reels showed a domain gap (show the numbers and the failure buckets).
+4 | v1.1 improvements | Pipeline hardening, per-modality calibration, learned fusion, threshold, Uncertain state.
+5 | Live demo | Six pre-tested clips; show timeline, decision and modality breakdown.
+6 | Results | v1 versus v1.1 on the locked test set with confidence intervals.
+7 | Limitations and future work | Unseen generators, low quality, filters, small test set; multi-dataset training, temporal model, new generators.
+
+
+--- Table 11 ---
+Question | Short honest answer
+Why does accuracy differ from the paper? | The paper reports Celeb-DF test performance. Reels are a different distribution; we measured that gap and reduced it with the v1.1 layer. Published numbers are unchanged.
+Did you tune on your test data? | No. Calibration, fusion and threshold were chosen on a separate validation set; the test set was used once at the end.
+How big is your reels test set? | State the exact number and show the confidence intervals; acknowledge it is small and say what you would expand.
+What fails? | Unseen generators, very low-quality or heavily filtered clips, and non-speech audio. The system returns Uncertain on many of these.
+Why not retrain on more data? | Out of the time budget; it is the first item of future work (multi-dataset and in-the-wild training).
+Is it real time? | Give measured FPS and latency per stage, and the window length used for the decision.
+Can it be fooled? | Yes; no detector is robust against every attack or new generator, so outputs are probabilistic and need human review.
+
+
+--- Table 12 ---
+Check | Why it matters
+model.eval() and torch.no_grad() at inference | Dropout and BatchNorm behave differently in training mode.
+Index of the "fake" class matches in training and inference | A flipped label inverts every decision.
+Sigmoid versus softmax applied consistently | Wrong probabilities and threshold.
+RGB versus BGR (OpenCV reads BGR) | Colour shift is a classic silent failure.
+Same mean/std normalization and input size | Distribution shift at the first layer.
+Same interpolation and face crop margin; no aspect-ratio squashing | Changes the fine texture the model relies on.
+Audio: same sample rate, channel count, window length, loudness handling | Audio branch can output meaningless scores otherwise.
+Audio and video aligned in time | Misalignment breaks lip-sync and fusion features.
+Best (not last) checkpoint loaded | Last epoch may be overfit.
+Same frame sampling rate as in training | Temporal and window behaviour depends on it.
+Calibration and threshold from validation, never test | Otherwise results are optimistic.
+
+
+--- Table 13 ---
+Name | Use
+FaceForensics++ | Multiple manipulation methods and quality levels; compression-robust training.
+DFDC | Large and diverse; strong cross-dataset test.
+WildDeepfake and DF40 | In-the-wild style data and many forgery methods for generator coverage.
+FakeAVCeleb or similar audio-visual sets | Multimodal training and evaluation with audio fakes.
+Face X-ray, Self-Blended Images | Blending-based training that targets manipulation traces.
+CLIP-based adapters / LoRA detectors | Foundation-model backbones with better cross-generator generalization.
+
